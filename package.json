@@ -1,0 +1,42 @@
+{
+  "name": "lunch-splitter-backend",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Telegram bot + Mini App backend that splits lunch receipts between colleagues",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node dist/main.js",
+    "start:dev": "tsx watch src/main.ts",
+    "prisma:generate": "prisma generate",
+    "prisma:migrate": "prisma migrate dev",
+    "prisma:deploy": "prisma migrate deploy",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "jest",
+    "test:int": "jest --config jest.int.config.js --runInBand"
+  },
+  "dependencies": {
+    "@nestjs/common": "11.1.6",
+    "@nestjs/config": "4.0.2",
+    "@nestjs/core": "11.1.6",
+    "@prisma/adapter-pg": "7.10.1",
+    "@prisma/client": "7.10.1",
+    "dotenv": "17.2.3",
+    "pg": "8.16.3",
+    "reflect-metadata": "0.2.2",
+    "rxjs": "7.8.2"
+  },
+  "devDependencies": {
+    "@nestjs/testing": "11.1.6",
+    "@types/jest": "30.0.0",
+    "@types/node": "22.18.8",
+    "@types/pg": "8.15.5",
+    "jest": "30.2.0",
+    "prisma": "7.10.1",
+    "ts-jest": "29.4.4",
+    "tsx": "4.20.6",
+    "typescript": "5.9.3"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": ["@nestjs/core", "@prisma/engines", "esbuild", "prisma"]
+  }
+}

@@ -1,0 +1,162 @@
+// Lunch Splitter — схема БД.
+//
+// Деньги хранятся целыми числами в сумах (UZS): чеки и переводы считаются в целых
+// сумах, а целые числа исключают ошибки плавающей точки при делении чека.
+// Telegram-идентификаторы — BigInt: id супергрупп (-100…) и новых пользователей
+// не помещаются в int32.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// Супергруппа Telegram, где работает бот.
+model Group {
+  id             String   @id @default(uuid()) @db.Uuid
+  telegramChatId BigInt   @unique @map("telegram_chat_id")
+  title          String   @db.VarChar(255)
+  // message_thread_id темы «Obeti»; сюда бот отправляет итоговые таблицы.
+  obetiThreadId  Int?     @map("obeti_thread_id")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  members GroupMember[]
+  bills   Bill[]
+
+  @@map("groups")
+}
+
+// Человек, который может есть или платить. Участник Telegram (telegramId задан)
+// или гость/внешний плательщик, добавленный вручную (telegramId = null).
+model User {
+  id                String   @id @default(uuid()) @db.Uuid
+  telegramId        BigInt?  @unique @map("telegram_id")
+  fullName          String   @map("full_name") @db.VarChar(255)
+  username          String?  @db.VarChar(64)
+  // Карта для приёма переводов, сохраняется для следующих чеков.
+  defaultCardNumber String?  @map("default_card_number") @db.VarChar(19)
+  defaultCardHolder String?  @map("default_card_holder") @db.VarChar(255)
+  defaultCardBank   String?  @map("default_card_bank") @db.VarChar(100)
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  memberships GroupMember[]
+  paidBills   Bill[]          @relation("BillPayer")
+  shares      BillItemShare[]
+  payments    BillPayment[]
+
+  @@map("users")
+}
+
+// Связь человека с группой. isGroupMember = true — настоящий участник Telegram-группы
+// (синхронизирует бот); false — гость, которого вручную добавили в этой группе
+// (запоминается, чтобы выбрать его снова в следующий раз).
+model GroupMember {
+  groupId       String   @map("group_id") @db.Uuid
+  userId        String   @map("user_id") @db.Uuid
+  isGroupMember Boolean  @default(true) @map("is_group_member")
+  // false, когда участник вышел из группы; старые чеки и долги сохраняются.
+  isActive      Boolean  @default(true) @map("is_active")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  group Group @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([groupId, userId])
+  @@index([userId])
+  @@map("group_members")
+}
+
+model Bill {
+  id                String   @id @default(uuid()) @db.Uuid
+  groupId           String   @map("group_id") @db.Uuid
+  threadId          Int?     @map("thread_id")
+  payerId           String   @map("payer_id") @db.Uuid
+  // Снимок данных плательщика на момент чека: изменение карты потом не меняет старые чеки.
+  payerName         String   @map("payer_name") @db.VarChar(255)
+  payerCardNumber   String?  @map("payer_card_number") @db.VarChar(19)
+  payerCardHolder   String?  @map("payer_card_holder") @db.VarChar(255)
+  payerCardBank     String?  @map("payer_card_bank") @db.VarChar(100)
+  subtotal          Int
+  serviceFeePercent Decimal  @map("service_fee_percent") @db.Decimal(5, 2)
+  serviceFeeAmount  Int      @map("service_fee_amount")
+  // «Итого к оплате» из чека; всегда равно subtotal + serviceFeeAmount.
+  totalAmount       Int      @map("total_amount")
+  receiptImageUrl   String?  @map("receipt_image_url")
+  // message_id фото с таблицей в теме «Obeti» (нужен, чтобы обновлять подпись).
+  summaryMessageId  Int?     @map("summary_message_id")
+  createdByUserId   String?  @map("created_by_user_id") @db.Uuid
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  group    Group         @relation(fields: [groupId], references: [id])
+  payer    User          @relation("BillPayer", fields: [payerId], references: [id])
+  items    BillItem[]
+  payments BillPayment[]
+
+  @@index([groupId, createdAt])
+  @@index([payerId])
+  @@map("bills")
+}
+
+model BillItem {
+  id         String  @id @default(uuid()) @db.Uuid
+  billId     String  @map("bill_id") @db.Uuid
+  // Порядок строки в чеке (для отображения).
+  position   Int
+  name       String  @db.VarChar(255)
+  quantity   Decimal @default(1) @db.Decimal(10, 3)
+  totalPrice Int     @map("total_price")
+
+  bill   Bill            @relation(fields: [billId], references: [id], onDelete: Cascade)
+  shares BillItemShare[]
+
+  @@unique([billId, position])
+  @@map("bill_items")
+}
+
+// Кто ел позицию. Цена позиции делится между её едоками пропорционально shareRatio
+// (по умолчанию 1 = поровну; 2 = эта часть вдвое больше).
+model BillItemShare {
+  id         String @id @default(uuid()) @db.Uuid
+  billItemId String @map("bill_item_id") @db.Uuid
+  userId     String @map("user_id") @db.Uuid
+  shareRatio Int    @default(1) @map("share_ratio")
+  // Округлённая доля в сумах; доли одной позиции в сумме дают её totalPrice.
+  amount     Int
+
+  billItem BillItem @relation(fields: [billItemId], references: [id], onDelete: Cascade)
+  user     User     @relation(fields: [userId], references: [id])
+
+  @@unique([billItemId, userId])
+  @@index([userId])
+  @@map("bill_item_shares")
+}
+
+enum BillPaymentStatus {
+  PENDING
+  PAID
+}
+
+// Сколько каждый участник должен плательщику по чеку. Плательщику тоже создаётся
+// строка (его собственная доля) — сразу в статусе PAID.
+model BillPayment {
+  id               String            @id @default(uuid()) @db.Uuid
+  billId           String            @map("bill_id") @db.Uuid
+  userId           String            @map("user_id") @db.Uuid
+  itemsAmount      Int               @map("items_amount")
+  serviceFeeAmount Int               @map("service_fee_amount")
+  amountDue        Int               @map("amount_due")
+  status           BillPaymentStatus @default(PENDING)
+  paidAt           DateTime?         @map("paid_at") @db.Timestamptz(3)
+
+  bill Bill @relation(fields: [billId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id])
+
+  @@unique([billId, userId])
+  @@index([userId, status])
+  @@map("bill_payments")
+}

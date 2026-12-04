@@ -1,0 +1,49 @@
+export interface CardInput {
+  /** Номер карты; пробелы и дефисы допускаются, хранится 16 цифр. */
+  number: string;
+  holder?: string;
+  bank?: string;
+}
+
+/**
+ * Кто заплатил. Существующий человек группы (участник Telegram или ранее
+ * добавленный гость) выбирается по userId; новый внешний плательщик — по имени,
+ * для него создаётся гость в этой группе.
+ */
+export type PayerInput = { userId: string } | { fullName: string };
+
+export interface GuestInput {
+  /** Временный ключ гостя в рамках запроса; по нему гостя указывают в позициях. */
+  key: string;
+  fullName: string;
+}
+
+export interface BillItemShareInput {
+  /** userId участника группы или key нового гостя из `guests`. */
+  participant: string;
+  ratio?: number;
+}
+
+export interface BillItemInput {
+  name: string;
+  quantity?: number;
+  /** Цена строки целиком, в сумах. */
+  totalPrice: number;
+  shares: BillItemShareInput[];
+}
+
+export interface CreateBillInput {
+  groupId: string;
+  createdByUserId?: string;
+  payer: PayerInput;
+  /** Карта плательщика. Если не передана — берётся сохранённая у плательщика. */
+  payerCard?: CardInput;
+  /** Сохранить карту как карту плательщика по умолчанию (по умолчанию true). */
+  saveCardAsDefault?: boolean;
+  serviceFeePercent: number;
+  /** «Итого к оплате» из чека; см. SplitInput.receiptTotal. */
+  receiptTotal?: number;
+  receiptImageUrl?: string;
+  guests?: GuestInput[];
+  items: BillItemInput[];
+}
