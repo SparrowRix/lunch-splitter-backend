@@ -18,6 +18,7 @@ import { AuthUser, CurrentUser, TelegramAuthGuard } from '../auth';
 import { BillPaymentsService, BillsService, DebtsService, SplitResult } from '../bills';
 import { GroupAccessService, isUuid } from '../groups';
 import { PrismaService } from '../prisma';
+import { ReceiptRecognitionService } from '../receipts';
 import { BillPublisherService, CONFIRM_MESSAGES } from '../telegram';
 import {
   BillCalculationBody,
@@ -42,6 +43,7 @@ export class ApiController {
     private readonly payments: BillPaymentsService,
     private readonly debts: DebtsService,
     private readonly publisher: BillPublisherService,
+    private readonly recognition: ReceiptRecognitionService,
   ) {}
 
   /** Кто я, мои группы и группа, из которой открыто приложение. */
@@ -70,6 +72,8 @@ export class ApiController {
       user: { id: user.id, fullName: user.fullName, card: cardOf(user) },
       groups: user.memberships.map((m) => ({ id: m.group.id, title: m.group.title })),
       startGroupId,
+      // Без ключа Anthropic Mini App прячет кнопку «Chekni skanerlash».
+      features: { receiptRecognition: this.recognition.enabled },
     };
   }
 

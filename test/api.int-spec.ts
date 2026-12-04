@@ -1,8 +1,10 @@
-import { FastifyAdapter, NestFastifyApplication } from '@nestjs/platform-fastify';
+import { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { Test } from '@nestjs/testing';
 import { AppModule } from '../src/app.module';
 import { signInitData } from '../src/auth';
+import { createHttpAdapter } from '../src/http-adapter';
 import { PrismaService } from '../src/prisma';
+import { ANTHROPIC_CLIENT } from '../src/receipts';
 import { TELEGRAM_API } from '../src/telegram';
 
 const BOT_TOKEN = '123456:TEST-api-token';
@@ -32,6 +34,9 @@ describe('HTTP API Mini App (PostgreSQL + фейковый Bot API)', () => {
     getChatAdministrators: jest.fn(),
     getMe: jest.fn(),
   };
+  // Фейковый клиент Claude: настоящий вызов модели стоит денег и требует ключа.
+  const claudeCreate = jest.fn();
+  const claude = { beta: { messages: { create: claudeCreate } } };
 
   const savedEnv = { ...process.env };
 
@@ -40,11 +45,14 @@ describe('HTTP API Mini App (PostgreSQL + фейковый Bot API)', () => {
     process.env.BOT_POLLING = 'false';
     process.env.MINI_APP_SHORT_NAME = 'tushlik';
     process.env.BOT_USERNAME = 'lunch_test_bot';
+    process.env.RECEIPT_RECOGNITION_PER_HOUR = '3';
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(TELEGRAM_API)
       .useValue(api)
+      .overrideProvider(ANTHROPIC_CLIENT)
+      .useValue(claude)
       .compile();
-    app = moduleRef.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
+    app = moduleRef.createNestApplication<NestFastifyApplication>(createHttpAdapter());
     await app.init();
     await app.getHttpAdapter().getInstance().ready();
     prisma = app.get(PrismaService);
@@ -74,6 +82,68 @@ describe('HTTP API Mini App (PostgreSQL + фейковый Bot API)', () => {
 
   const call = (method: 'GET' | 'POST' | 'PUT', url: string, authorization?: string, payload?: object) =>
     app.inject({ method, url, headers: authorization ? { authorization } : {}, payload });
+
+  it('распознавание чека: фото → позиции для формы; только участникам и с лимитом', async () => {
+    claudeCreate.mockResolvedValue({
+      model: 'claude-opus-5-5',
+      stop_reason: 'end_turn',
+      stop_details: null,
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify({
+            is_receipt: true,
+            items: [
+              { name: 'Хаш', quantity: 1, total_price: 45000 },
+              { name: 'Патыр', quantity: 2, total_price: 12000 },
+            ],
+            service_fee_percent: 15,
+            service_fee_amount: 8550,
+            total: 65550,
+            notes: '',
+          }),
+        },
+      ],
+      usage: { input_tokens: 1800, output_tokens: 150 },
+    });
+    const me = (await call('GET', '/api/me', auth(ALI, groupId))).json();
+    expect(me.features).toEqual({ receiptRecognition: true });
+
+    // Фото больше лимита Fastify по умолчанию (1 МБ) должно проходить.
+    const image = Buffer.alloc(2 * 1024 * 1024, 7).toString('base64');
+    const url = `/api/groups/${groupId}/receipts/recognize`;
+    const ok = await call('POST', url, auth(ALI), { mediaType: 'image/jpeg', image });
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json()).toEqual({
+      items: [
+        { name: 'Хаш', quantity: 1, totalPrice: 45_000 },
+        { name: 'Патыр', quantity: 2, totalPrice: 12_000 },
+      ],
+      serviceFeePercent: 15,
+      receiptTotal: 65_550,
+      warnings: [],
+    });
+    const sent = claudeCreate.mock.calls[0][0].messages[0].content[0].source;
+    expect(sent).toEqual({ type: 'base64', media_type: 'image/jpeg', data: image });
+
+    expect((await call('POST', url, auth(STRANGER), { mediaType: 'image/jpeg', image })).statusCode).toBe(403);
+    expect((await call('POST', url, auth(ALI), { mediaType: 'image/gif', image })).statusCode).toBe(400);
+    expect((await call('POST', url, auth(ALI), { mediaType: 'image/jpeg', image: 'not base64!!' })).statusCode).toBe(400);
+
+    // Лимит 3 в час (RECEIPT_RECOGNITION_PER_HOUR): 1 уже потрачен.
+    await call('POST', url, auth(ALI), { mediaType: 'image/jpeg', image: 'AAAAAAAAAAAAAAAAAAAA' });
+    await call('POST', url, auth(ALI), { mediaType: 'image/jpeg', image: 'AAAAAAAAAAAAAAAAAAAA' });
+    const limited = await call('POST', url, auth(ALI), { mediaType: 'image/jpeg', image: 'AAAAAAAAAAAAAAAAAAAA' });
+    expect(limited.statusCode).toBe(429);
+    expect(claudeCreate).toHaveBeenCalledTimes(3);
+
+    // Ошибка модели — понятный 422, а не 500.
+    claudeCreate.mockResolvedValueOnce({ stop_reason: 'refusal', stop_details: null, content: [], usage: {} });
+    await call('GET', '/api/me', auth(BEK, groupId));
+    const refused = await call('POST', url, auth(BEK), { mediaType: 'image/png', image: 'AAAAAAAAAAAAAAAAAAAA' });
+    expect(refused.statusCode).toBe(422);
+    expect(refused.json().message).toBe('Bu rasmni o‘qib bo‘lmadi');
+  });
 
   it('без initData или с чужой подписью — 401', async () => {
     expect((await call('GET', '/api/me')).statusCode).toBe(401);
