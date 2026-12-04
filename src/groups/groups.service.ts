@@ -1,0 +1,87 @@
+import { Injectable } from '@nestjs/common';
+import { Group } from '@prisma/client';
+import { PrismaService } from '../prisma';
+
+export interface TelegramChat {
+  id: number;
+  title: string;
+}
+
+export interface TelegramUser {
+  id: number;
+  is_bot: boolean;
+  first_name: string;
+  last_name?: string;
+  username?: string;
+}
+
+/**
+ * Состав группы и её тема «Obeti».
+ *
+ * Bot API не умеет отдавать список всех участников группы, поэтому состав
+ * собирается по ходу: из авторов сообщений, вступлений/выходов (chat_member,
+ * new_chat_members, left_chat_member) и администраторов, которых бот видит при
+ * добавлении. Кто ни разу не писал в группу, появится, когда откроет Mini App.
+ */
+@Injectable()
+export class GroupsService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  async upsertGroup(chat: TelegramChat): Promise<Group> {
+    return this.prisma.group.upsert({
+      where: { telegramChatId: BigInt(chat.id) },
+      create: { telegramChatId: BigInt(chat.id), title: chat.title },
+      update: { title: chat.title },
+    });
+  }
+
+  /** Запоминает участника группы (или обновляет имя). Боты пропускаются. */
+  async upsertMember(chat: TelegramChat, user: TelegramUser): Promise<void> {
+    if (user.is_bot) return;
+    const group = await this.upsertGroup(chat);
+    const fullName = displayName(user);
+    const saved = await this.prisma.user.upsert({
+      where: { telegramId: BigInt(user.id) },
+      create: { telegramId: BigInt(user.id), fullName, username: user.username ?? null },
+      update: { fullName, username: user.username ?? null },
+    });
+    await this.prisma.groupMember.upsert({
+      where: { groupId_userId: { groupId: group.id, userId: saved.id } },
+      create: { groupId: group.id, userId: saved.id, isGroupMember: true },
+      update: { isGroupMember: true, isActive: true },
+    });
+  }
+
+  /** Участник вышел или удалён: в выборе его больше нет, но чеки и долги остаются. */
+  async markLeft(chatId: number, telegramUserId: number): Promise<void> {
+    await this.prisma.groupMember.updateMany({
+      where: {
+        group: { telegramChatId: BigInt(chatId) },
+        user: { telegramId: BigInt(telegramUserId) },
+      },
+      data: { isActive: false },
+    });
+  }
+
+  async setObetiThread(chat: TelegramChat, threadId: number): Promise<void> {
+    await this.prisma.group.upsert({
+      where: { telegramChatId: BigInt(chat.id) },
+      create: { telegramChatId: BigInt(chat.id), title: chat.title, obetiThreadId: threadId },
+      update: { title: chat.title, obetiThreadId: threadId },
+    });
+  }
+
+  async findByChatId(chatId: number): Promise<Group | null> {
+    return this.prisma.group.findUnique({ where: { telegramChatId: BigInt(chatId) } });
+  }
+}
+
+export function displayName(user: Pick<TelegramUser, 'first_name' | 'last_name' | 'username'>): string {
+  const name = [user.first_name, user.last_name].filter(Boolean).join(' ').trim();
+  return name || (user.username ? `@${user.username}` : 'Без имени');
+}
+
+/** «Obeti», « obeti », «OBETI» — одна и та же тема. */
+export function isTopicName(actual: string | undefined, expected: string): boolean {
+  return !!actual && actual.trim().toLocaleLowerCase() === expected.trim().toLocaleLowerCase();
+}

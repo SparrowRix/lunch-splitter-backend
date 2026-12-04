@@ -1,0 +1,223 @@
+import { ConfigModule } from '@nestjs/config';
+import { Test } from '@nestjs/testing';
+import type { ChatMemberUpdated, Message, User } from 'grammy/types';
+import { BillsService } from '../src/bills';
+import { PrismaModule, PrismaService } from '../src/prisma';
+import {
+  BillPublisherService,
+  ObetiTopicMissingError,
+  TELEGRAM_API,
+  TelegramModule,
+  TelegramUpdateHandler,
+} from '../src/telegram';
+
+const CHAT = { id: -1001111111111, type: 'supergroup' as const, title: 'Ofis', is_forum: true as const };
+const tgUser = (id: number, first_name: string, extra: Partial<User> = {}): User => ({ id, is_bot: false, first_name, ...extra });
+const ALI = tgUser(7_000_000_001, 'Ali', { last_name: 'Valiyev', username: 'ali' });
+const BEK = tgUser(7_000_000_002, 'Bek');
+const DILYA = tgUser(7_000_000_003, 'Dilya');
+const BOT = tgUser(9_000_000_000, 'LunchBot', { is_bot: true });
+
+let messageId = 100;
+const message = (from: User, extra: Partial<Message> = {}): Message =>
+  ({ message_id: messageId++, date: 0, chat: CHAT, from, ...extra }) as Message;
+
+describe('Telegram-бот (PostgreSQL + фейковый Bot API)', () => {
+  let prisma: PrismaService;
+  let handler: TelegramUpdateHandler;
+  let publisher: BillPublisherService;
+  let bills: BillsService;
+  let close: () => Promise<void>;
+  const api = {
+    sendPhoto: jest.fn(),
+    editMessageCaption: jest.fn(),
+    getChatAdministrators: jest.fn(),
+    getChatMember: jest.fn(),
+  };
+
+  // Модуль собирается заново для каждого теста: обработчик кеширует недавно
+  // записанных участников в памяти, а база между тестами очищается.
+  beforeEach(async () => {
+    const moduleRef = await Test.createTestingModule({
+      imports: [ConfigModule.forRoot({ isGlobal: true, ignoreEnvVars: false }), PrismaModule, TelegramModule],
+    })
+      .overrideProvider(TELEGRAM_API)
+      .useValue(api)
+      .compile();
+    await moduleRef.init();
+    prisma = moduleRef.get(PrismaService);
+    handler = moduleRef.get(TelegramUpdateHandler);
+    publisher = moduleRef.get(BillPublisherService);
+    bills = moduleRef.get(BillsService);
+    close = () => moduleRef.close();
+  });
+
+  afterEach(async () => close());
+
+  beforeEach(async () => {
+    jest.resetAllMocks();
+    api.sendPhoto.mockResolvedValue({ message_id: 555 });
+    api.editMessageCaption.mockResolvedValue(true);
+    await prisma.$executeRawUnsafe(
+      'TRUNCATE bill_payments, bill_item_shares, bill_items, bills, group_members, users, groups CASCADE',
+    );
+  });
+
+  const userByTg = (tg: User) => prisma.user.findUniqueOrThrow({ where: { telegramId: BigInt(tg.id) } });
+
+  it('бота добавили: запоминает группу, добавившего и админов (без ботов)', async () => {
+    api.getChatAdministrators.mockResolvedValue([
+      { status: 'creator', user: ALI },
+      { status: 'administrator', user: BOT },
+      { status: 'administrator', user: DILYA },
+    ]);
+    await handler.onMyChatMember({
+      chat: CHAT,
+      from: BEK,
+      date: 0,
+      old_chat_member: { status: 'left', user: BOT },
+      new_chat_member: { status: 'member', user: BOT },
+    } as ChatMemberUpdated);
+
+    const group = await prisma.group.findUniqueOrThrow({
+      where: { telegramChatId: BigInt(CHAT.id) },
+      include: { members: { include: { user: true } } },
+    });
+    expect(group.title).toBe('Ofis');
+    expect(group.members.map((m) => m.user.fullName).sort()).toEqual(['Ali Valiyev', 'Bek', 'Dilya']);
+  });
+
+  it('сообщения пополняют состав; вышедший участник помечается неактивным', async () => {
+    await handler.onGroupMessage(message(ALI, { text: 'salom' }));
+    await handler.onGroupMessage(message(ALI, { new_chat_members: [BEK, BOT] }));
+    await handler.onGroupMessage(message(BEK, { left_chat_member: BEK }));
+
+    const members = await prisma.groupMember.findMany({ include: { user: true } });
+    const byName = Object.fromEntries(members.map((m) => [m.user.fullName, m]));
+    expect(Object.keys(byName).sort()).toEqual(['Ali Valiyev', 'Bek']);
+    expect(byName['Bek'].isActive).toBe(false);
+    expect((await userByTg(ALI)).username).toBe('ali');
+  });
+
+  it('находит тему «Obeti»: при создании, по сообщению внутри темы и по /obeti от админа', async () => {
+    const threadOf = async () =>
+      (await prisma.group.findUnique({ where: { telegramChatId: BigInt(CHAT.id) } }))?.obetiThreadId;
+
+    await handler.onGroupMessage(message(ALI, { message_thread_id: 10, forum_topic_created: { name: 'Futbol', icon_color: 0 } }));
+    expect(await threadOf()).toBeNull();
+
+    await handler.onGroupMessage(message(ALI, { message_thread_id: 11, forum_topic_created: { name: ' obeti ', icon_color: 0 } }));
+    expect(await threadOf()).toBe(11);
+
+    // Тема создана до бота: сообщение в ней ссылается на служебное «тема создана».
+    await handler.onGroupMessage(
+      message(BEK, {
+        message_thread_id: 12,
+        is_topic_message: true,
+        reply_to_message: message(ALI, {
+          message_thread_id: 12,
+          forum_topic_created: { name: 'Obeti', icon_color: 0 },
+        }) as Message & { reply_to_message: undefined },
+      }),
+    );
+    expect(await threadOf()).toBe(12);
+
+    api.getChatMember.mockResolvedValueOnce({ status: 'member', user: BEK });
+    expect(await handler.onObetiCommand(message(BEK, { message_thread_id: 20, is_topic_message: true }))).toMatch(
+      /administratorlari/,
+    );
+    expect(await threadOf()).toBe(12);
+
+    api.getChatMember.mockResolvedValueOnce({ status: 'administrator', user: ALI });
+    expect(await handler.onObetiCommand(message(ALI, { message_thread_id: 20, is_topic_message: true }))).toMatch(/Tayyor/);
+    expect(await threadOf()).toBe(20);
+  });
+
+  async function publishedBill() {
+    await handler.onGroupMessage(message(ALI, { message_thread_id: 11, forum_topic_created: { name: 'Obeti', icon_color: 0 } }));
+    await handler.onGroupMessage(message(BEK, { text: 'men ham' }));
+    await handler.onGroupMessage(message(DILYA, { text: 'men ham' }));
+    const group = await prisma.group.findUniqueOrThrow({ where: { telegramChatId: BigInt(CHAT.id) } });
+    const [ali, bek, dilya] = await Promise.all([userByTg(ALI), userByTg(BEK), userByTg(DILYA)]);
+
+    const { billId } = await bills.createBill({
+      groupId: group.id,
+      payer: { userId: ali.id },
+      payerCard: { number: '8600123456789012' },
+      serviceFeePercent: 15,
+      items: [
+        { name: 'Хаш', totalPrice: 45_000, shares: [{ participant: ali.id }] },
+        { name: 'Лагман', totalPrice: 42_000, shares: [{ participant: bek.id }] },
+        { name: 'Норын', totalPrice: 48_000, shares: [{ participant: dilya.id }] },
+      ],
+    });
+    await publisher.publish(billId);
+    return billId;
+  }
+
+  it('публикует PNG в тему «Obeti» с кнопкой «To‘ladim» и запоминает message_id', async () => {
+    const billId = await publishedBill();
+
+    expect(api.sendPhoto).toHaveBeenCalledTimes(1);
+    const [chatId, photo, options] = api.sendPhoto.mock.calls[0];
+    expect(chatId).toBe(CHAT.id);
+    expect(photo.filename).toBe('tushlik.png');
+    expect(options.message_thread_id).toBe(11);
+    expect(options.parse_mode).toBe('HTML');
+    expect(options.caption).toContain('⏳ Kutilmoqda: Bek — 48 300, Dilya — 55 200');
+    expect(options.reply_markup.inline_keyboard).toEqual([
+      [{ text: 'To‘ladim', callback_data: `paid:${billId}` }],
+    ]);
+    expect((await prisma.bill.findUniqueOrThrow({ where: { id: billId } })).summaryMessageId).toBe(555);
+  });
+
+  it('«To‘ladim» отмечает оплату только нажавшего; повтор, плательщик и чужой получают свой ответ', async () => {
+    const billId = await publishedBill();
+    const press = (from: User) => handler.onCallbackQuery({ id: 'q', from, chat_instance: 'c', data: `paid:${billId}` });
+
+    expect(await press(BEK)).toEqual({ text: '✅ To‘lov tasdiqlandi. Rahmat!' });
+    const statuses = async () =>
+      Object.fromEntries(
+        (await prisma.billPayment.findMany({ where: { billId }, include: { user: true } })).map((p) => [p.user.fullName, p.status]),
+      );
+    expect(await statuses()).toEqual({ 'Ali Valiyev': 'PAID', Bek: 'PAID', Dilya: 'PENDING' });
+
+    expect(api.editMessageCaption).toHaveBeenCalledTimes(1);
+    const [chatId, msgId, edit] = api.editMessageCaption.mock.calls[0];
+    expect([chatId, msgId]).toEqual([CHAT.id, 555]);
+    expect(edit.caption).toContain('✅ To‘ladi (1/2): Bek');
+    expect(edit.reply_markup.inline_keyboard[0][0].text).toBe('To‘ladim');
+
+    expect(await press(BEK)).toEqual({ text: 'Siz ushbu chek uchun to‘lovni allaqachon tasdiqlagansiz' });
+    expect(await press(ALI)).toEqual({ text: 'Bu chekni o‘zingiz to‘lagansiz — sizdan qarz yo‘q' });
+    expect(await press(tgUser(1, 'Begona'))).toEqual({ text: 'Siz bu tushlik ishtirokchilari ro‘yxatida yo‘qsiz' });
+    expect(api.editMessageCaption).toHaveBeenCalledTimes(1);
+
+    await press(DILYA);
+    expect(api.editMessageCaption.mock.calls[1][2].caption).toContain('🎉 Hamma to‘ladi!');
+  });
+
+  it('одновременные нажатия подтверждают оплату один раз', async () => {
+    const billId = await publishedBill();
+    const results = await Promise.all(
+      Array.from({ length: 5 }, () => handler.onCallbackQuery({ id: 'q', from: BEK, chat_instance: 'c', data: `paid:${billId}` })),
+    );
+    expect(results.filter((r) => r?.text.startsWith('✅'))).toHaveLength(1);
+  });
+
+  it('чужие callback-кнопки игнорирует; без темы «Obeti» публиковать некуда', async () => {
+    expect(await handler.onCallbackQuery({ id: 'q', from: BEK, chat_instance: 'c', data: 'something' })).toBeNull();
+
+    await handler.onGroupMessage(message(ALI, { text: 'salom' }));
+    const group = await prisma.group.findUniqueOrThrow({ where: { telegramChatId: BigInt(CHAT.id) } });
+    const ali = await userByTg(ALI);
+    const { billId } = await bills.createBill({
+      groupId: group.id,
+      payer: { userId: ali.id },
+      payerCard: { number: '8600123456789012' },
+      serviceFeePercent: 0,
+      items: [{ name: 'Choy', totalPrice: 5_000, shares: [{ participant: ali.id }] }],
+    });
+    await expect(publisher.publish(billId)).rejects.toBeInstanceOf(ObetiTopicMissingError);
+  });
+});

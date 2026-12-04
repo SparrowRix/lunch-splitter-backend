@@ -12,15 +12,21 @@
     "prisma:deploy": "prisma migrate deploy",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "jest",
-    "test:int": "jest --config jest.int.config.js --runInBand"
+    "test:int": "jest --config jest.int.config.js --runInBand",
+    "demo:publish": "tsx scripts/publish-demo-bill.ts",
+    "demo:render": "tsx scripts/render-sample.ts"
   },
   "dependencies": {
+    "@napi-rs/canvas": "1.1.1",
     "@nestjs/common": "11.1.6",
     "@nestjs/config": "4.0.2",
     "@nestjs/core": "11.1.6",
+    "@nestjs/platform-fastify": "11.1.6",
     "@prisma/adapter-pg": "7.10.1",
     "@prisma/client": "7.10.1",
+    "dejavu-fonts-ttf": "2.37.3",
     "dotenv": "17.2.3",
+    "grammy": "1.46.0",
     "pg": "8.16.3",
     "reflect-metadata": "0.2.2",
     "rxjs": "7.8.2"
@@ -37,6 +43,11 @@
     "typescript": "5.9.3"
   },
   "pnpm": {
-    "onlyBuiltDependencies": ["@nestjs/core", "@prisma/engines", "esbuild", "prisma"]
+    "onlyBuiltDependencies": [
+      "@nestjs/core",
+      "@prisma/engines",
+      "esbuild",
+      "prisma"
+    ]
   }
 }

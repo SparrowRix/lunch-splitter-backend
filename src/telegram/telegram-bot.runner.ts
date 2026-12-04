@@ -1,0 +1,56 @@
+import { Inject, Injectable, Logger, OnApplicationBootstrap, OnModuleDestroy } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { Bot } from 'grammy';
+import { TelegramUpdateHandler } from './telegram-update.handler';
+import { TELEGRAM_BOT } from './telegram.constants';
+
+/** Подключает обработчики к grammY и запускает long polling. */
+@Injectable()
+export class TelegramBotRunner implements OnApplicationBootstrap, OnModuleDestroy {
+  private readonly logger = new Logger(TelegramBotRunner.name);
+
+  constructor(
+    @Inject(TELEGRAM_BOT) private readonly bot: Bot | null,
+    private readonly handler: TelegramUpdateHandler,
+    private readonly config: ConfigService,
+  ) {}
+
+  onApplicationBootstrap(): void {
+    if (!this.bot) {
+      this.logger.warn('BOT_TOKEN не задан — бот не запущен');
+      return;
+    }
+    const bot = this.bot;
+
+    bot.command('start', (ctx) =>
+      ctx.chat.type === 'private'
+        ? ctx.reply('Salom! Men tushlik cheklarini bo‘lishib hisoblayman. Meni ishxona guruhiga qo‘shing.')
+        : undefined,
+    );
+    bot.command('obeti', async (ctx) => {
+      await this.handler.onGroupMessage(ctx.message!);
+      const reply = await this.handler.onObetiCommand(ctx.message!);
+      if (reply) await ctx.reply(reply, { message_thread_id: ctx.message?.message_thread_id });
+    });
+    bot.on('message', (ctx) => this.handler.onGroupMessage(ctx.message));
+    bot.on('my_chat_member', (ctx) => this.handler.onMyChatMember(ctx.myChatMember));
+    bot.on('chat_member', (ctx) => this.handler.onChatMember(ctx.chatMember));
+    bot.on('callback_query:data', async (ctx) => {
+      const answer = await this.handler.onCallbackQuery(ctx.callbackQuery);
+      await ctx.answerCallbackQuery(answer ? { text: answer.text } : undefined);
+    });
+    bot.catch((error) => this.logger.error(`Ошибка обработки апдейта: ${String(error.error)}`, error.stack));
+
+    if (this.config.get<string>('BOT_POLLING') === 'false') return;
+    void bot
+      .start({
+        allowed_updates: ['message', 'callback_query', 'my_chat_member', 'chat_member'],
+        onStart: (me) => this.logger.log(`Бот @${me.username} запущен`),
+      })
+      .catch((error) => this.logger.error(`Бот остановился с ошибкой: ${String(error)}`));
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    if (this.bot?.isRunning()) await this.bot.stop();
+  }
+}
