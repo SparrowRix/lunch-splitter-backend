@@ -1,6 +1,6 @@
 import { Inject, Injectable, Logger, OnApplicationBootstrap, OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { Bot } from 'grammy';
+import { Bot, InlineKeyboard } from 'grammy';
 import { TelegramUpdateHandler } from './telegram-update.handler';
 import { TELEGRAM_BOT } from './telegram.constants';
 
@@ -31,6 +31,15 @@ export class TelegramBotRunner implements OnApplicationBootstrap, OnModuleDestro
       await this.handler.onGroupMessage(ctx.message!);
       const reply = await this.handler.onObetiCommand(ctx.message!);
       if (reply) await ctx.reply(reply, { message_thread_id: ctx.message?.message_thread_id });
+    });
+    bot.command('app', async (ctx) => {
+      await this.handler.onGroupMessage(ctx.message!);
+      const reply = await this.handler.onAppCommand(ctx.message!);
+      if (!reply) return;
+      await ctx.reply(reply.text, {
+        message_thread_id: ctx.message?.message_thread_id,
+        reply_markup: reply.url ? new InlineKeyboard().url('📱 Ilovani ochish', reply.url) : undefined,
+      });
     });
     bot.on('message', (ctx) => this.handler.onGroupMessage(ctx.message));
     bot.on('my_chat_member', (ctx) => this.handler.onMyChatMember(ctx.myChatMember));

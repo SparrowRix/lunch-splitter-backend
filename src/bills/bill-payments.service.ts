@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { BillPaymentStatus } from '@prisma/client';
+import { BillPaymentStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma';
 
 export type ConfirmPaymentResult =
@@ -9,27 +9,65 @@ export type ConfirmPaymentResult =
   | 'NOT_PARTICIPANT'
   | 'BILL_NOT_FOUND';
 
+export type SetStatusResult = 'UPDATED' | 'UNCHANGED' | 'NOT_PAYER' | 'NOT_PARTICIPANT' | 'BILL_NOT_FOUND';
+
 @Injectable()
 export class BillPaymentsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  /**
-   * «To‘ladim»: участник подтверждает, что перевёл свою долю. Меняется только его
-   * строка. Переход PENDING → PAID условный (updateMany по статусу), поэтому
-   * двойное нажатие или два одновременных запроса подтверждают оплату один раз.
-   */
+  /** Кнопка «To‘ladim» под фото в группе. */
   async confirmByTelegramUser(billId: string, telegramUserId: number): Promise<ConfirmPaymentResult> {
+    return this.confirm(billId, { telegramId: BigInt(telegramUserId) });
+  }
+
+  /** «To‘ladim» из Mini App. */
+  async confirmByUser(billId: string, userId: string): Promise<ConfirmPaymentResult> {
+    return this.confirm(billId, { id: userId });
+  }
+
+  /**
+   * Плательщик сам отмечает, кто вернул ему деньги (например, гость без Telegram),
+   * или снимает ошибочную отметку.
+   */
+  async setStatusByPayer(
+    billId: string,
+    payerUserId: string,
+    debtorUserId: string,
+    status: BillPaymentStatus,
+  ): Promise<SetStatusResult> {
+    const bill = await this.prisma.bill.findUnique({ where: { id: billId }, select: { payerId: true } });
+    if (!bill) return 'BILL_NOT_FOUND';
+    if (bill.payerId !== payerUserId) return 'NOT_PAYER';
+    if (debtorUserId === payerUserId) return 'NOT_PARTICIPANT';
+
+    const { count } = await this.prisma.billPayment.updateMany({
+      where: { billId, userId: debtorUserId, status: { not: status } },
+      data: { status, paidAt: status === BillPaymentStatus.PAID ? new Date() : null },
+    });
+    if (count === 1) return 'UPDATED';
+    const exists = await this.prisma.billPayment.count({ where: { billId, userId: debtorUserId } });
+    return exists ? 'UNCHANGED' : 'NOT_PARTICIPANT';
+  }
+
+  /**
+   * Участник подтверждает, что перевёл свою долю. Меняется только его строка.
+   * Переход PENDING → PAID условный (updateMany по статусу), поэтому двойное
+   * нажатие или два одновременных запроса подтверждают оплату один раз.
+   */
+  private async confirm(billId: string, user: Prisma.UserWhereInput): Promise<ConfirmPaymentResult> {
     const bill = await this.prisma.bill.findUnique({
       where: { id: billId },
-      select: { payer: { select: { telegramId: true } } },
+      select: { payer: { select: { id: true, telegramId: true } } },
     });
     if (!bill) return 'BILL_NOT_FOUND';
-    if (bill.payer.telegramId === BigInt(telegramUserId)) return 'IS_PAYER';
-
     const payment = await this.prisma.billPayment.findFirst({
-      where: { billId, user: { telegramId: BigInt(telegramUserId) } },
-      select: { id: true },
+      where: { billId, user },
+      select: { id: true, userId: true },
     });
+    const isPayer =
+      (user.id !== undefined && user.id === bill.payer.id) ||
+      (user.telegramId !== undefined && bill.payer.telegramId !== null && user.telegramId === bill.payer.telegramId);
+    if (isPayer || payment?.userId === bill.payer.id) return 'IS_PAYER';
     if (!payment) return 'NOT_PARTICIPANT';
 
     const { count } = await this.prisma.billPayment.updateMany({

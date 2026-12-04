@@ -24,6 +24,7 @@ describe('format', () => {
 describe('renderBillTable', () => {
   const view = (count: number): BillView => ({
     billId: 'b',
+    groupId: 'g',
     createdAt: new Date('2026-12-04T08:00:00Z'),
     chatId: -100,
     threadId: 1,

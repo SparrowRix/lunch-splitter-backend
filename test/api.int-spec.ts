@@ -1,0 +1,266 @@
+import { FastifyAdapter, NestFastifyApplication } from '@nestjs/platform-fastify';
+import { Test } from '@nestjs/testing';
+import { AppModule } from '../src/app.module';
+import { signInitData } from '../src/auth';
+import { PrismaService } from '../src/prisma';
+import { TELEGRAM_API } from '../src/telegram';
+
+const BOT_TOKEN = '123456:TEST-api-token';
+const CHAT_ID = -1002222222222;
+const ALI = { id: 8_000_000_001, first_name: 'Ali', last_name: 'Valiyev' };
+const BEK = { id: 8_000_000_002, first_name: 'Bek' };
+const STRANGER = { id: 8_000_000_009, first_name: 'Begona' };
+
+function auth(user: { id: number; first_name: string }, startParam?: string): string {
+  const fields: Record<string, string> = {
+    user: JSON.stringify(user),
+    auth_date: String(Math.floor(Date.now() / 1000)),
+    query_id: 'AAH',
+  };
+  if (startParam) fields.start_param = startParam;
+  return `tma ${signInitData(fields, BOT_TOKEN)}`;
+}
+
+describe('HTTP API Mini App (PostgreSQL + фейковый Bot API)', () => {
+  let app: NestFastifyApplication;
+  let prisma: PrismaService;
+  let groupId: string;
+  const api = {
+    sendPhoto: jest.fn(),
+    editMessageCaption: jest.fn(),
+    getChatMember: jest.fn(),
+    getChatAdministrators: jest.fn(),
+    getMe: jest.fn(),
+  };
+
+  const savedEnv = { ...process.env };
+
+  beforeAll(async () => {
+    process.env.BOT_TOKEN = BOT_TOKEN;
+    process.env.BOT_POLLING = 'false';
+    process.env.MINI_APP_SHORT_NAME = 'tushlik';
+    process.env.BOT_USERNAME = 'lunch_test_bot';
+    const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+      .overrideProvider(TELEGRAM_API)
+      .useValue(api)
+      .compile();
+    app = moduleRef.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
+    await app.init();
+    await app.getHttpAdapter().getInstance().ready();
+    prisma = app.get(PrismaService);
+  });
+
+  afterAll(async () => {
+    await app.close();
+    process.env = savedEnv;
+  });
+
+  beforeEach(async () => {
+    jest.resetAllMocks();
+    api.sendPhoto.mockResolvedValue({ message_id: 777 });
+    api.editMessageCaption.mockResolvedValue(true);
+    // По умолчанию Telegram говорит «в группе» только про Али и Бека.
+    api.getChatMember.mockImplementation(async (_chat: number, userId: number) => ({
+      status: [ALI.id, BEK.id].includes(userId) ? 'member' : 'left',
+      user: { id: userId },
+    }));
+    await prisma.$executeRawUnsafe(
+      'TRUNCATE bill_payments, bill_item_shares, bill_items, bills, group_members, users, groups CASCADE',
+    );
+    groupId = (
+      await prisma.group.create({ data: { telegramChatId: BigInt(CHAT_ID), title: 'Ofis', obetiThreadId: 5 } })
+    ).id;
+  });
+
+  const call = (method: 'GET' | 'POST' | 'PUT', url: string, authorization?: string, payload?: object) =>
+    app.inject({ method, url, headers: authorization ? { authorization } : {}, payload });
+
+  it('без initData или с чужой подписью — 401', async () => {
+    expect((await call('GET', '/api/me')).statusCode).toBe(401);
+    const forged = auth(ALI).replace('Ali', 'Bob');
+    expect((await call('GET', '/api/me', forged)).statusCode).toBe(401);
+  });
+
+  it('/me: открыто из группы — участник проверяется в Telegram и запоминается', async () => {
+    const response = await call('GET', '/api/me', auth(ALI, groupId));
+    expect(response.statusCode).toBe(200);
+    const body = response.json();
+    expect(body.user.fullName).toBe('Ali Valiyev');
+    expect(body.startGroupId).toBe(groupId);
+    expect(body.groups).toEqual([{ id: groupId, title: 'Ofis' }]);
+    expect(api.getChatMember).toHaveBeenCalledWith(CHAT_ID, ALI.id);
+
+    // Повторно в Telegram уже не ходим.
+    await call('GET', '/api/me', auth(ALI, groupId));
+    expect(api.getChatMember).toHaveBeenCalledTimes(1);
+  });
+
+  it('чужой группы не видно: 403, а /me не подставляет её', async () => {
+    expect((await call('GET', `/api/groups/${groupId}/members`, auth(STRANGER))).statusCode).toBe(403);
+    const me = (await call('GET', '/api/me', auth(STRANGER, groupId))).json();
+    expect(me.startGroupId).toBeNull();
+    expect(me.groups).toEqual([]);
+  });
+
+  async function createLunch() {
+    await call('GET', '/api/me', auth(BEK, groupId));
+    const members = (await call('GET', `/api/groups/${groupId}/members`, auth(ALI))).json();
+    const ali = members.members.find((m: { fullName: string }) => m.fullName === 'Ali Valiyev').userId;
+    const bek = members.members.find((m: { fullName: string }) => m.fullName === 'Bek').userId;
+    const response = await call('POST', `/api/groups/${groupId}/bills`, auth(ALI), {
+      payer: { userId: ali },
+      payerCard: { number: '8600 1234 5678 9012', bank: 'Kapitalbank' },
+      serviceFeePercent: 15,
+      guests: [{ key: 'g1', fullName: 'Timur' }],
+      items: [
+        { name: 'Хаш', totalPrice: 45_000, shares: [{ participant: ali }] },
+        { name: 'Лагман', totalPrice: 42_000, shares: [{ participant: bek }] },
+        { name: 'Чай', totalPrice: 12_000, shares: [{ participant: ali }, { participant: bek }, { participant: 'g1' }] },
+      ],
+    });
+    return { response, ali, bek };
+  }
+
+  it('участники, предпросмотр, создание и публикация чека', async () => {
+    const { response, ali } = await createLunch();
+    expect(response.statusCode).toBe(201);
+    expect(response.json()).toMatchObject({ published: true, totalAmount: 113_850 });
+
+    const [, , options] = api.sendPhoto.mock.calls[0];
+    expect(options.message_thread_id).toBe(5);
+    expect(options.reply_markup.inline_keyboard[0]).toEqual([
+      { text: 'To‘ladim', callback_data: `paid:${response.json().billId}` },
+      { text: '📱 Ilova', url: `https://t.me/lunch_test_bot/tushlik?startapp=${groupId}` },
+    ]);
+
+    const members = (await call('GET', `/api/groups/${groupId}/members`, auth(ALI))).json();
+    expect(members.group).toEqual({ id: groupId, title: 'Ofis', hasObetiTopic: true });
+    expect(members.members.map((m: { fullName: string; isGuest: boolean }) => [m.fullName, m.isGuest])).toEqual([
+      ['Ali Valiyev', false],
+      ['Bek', false],
+      ['Timur', true],
+    ]);
+    expect(members.members[0]).toMatchObject({ isMe: true, card: { number: '8600123456789012', bank: 'Kapitalbank' } });
+
+    const preview = await call('POST', `/api/groups/${groupId}/bills/preview`, auth(ALI), {
+      serviceFeePercent: 10,
+      receiptTotal: 50_000,
+      items: [{ name: 'Плов', totalPrice: 45_000, shares: [{ participant: ali }] }],
+    });
+    expect(preview.statusCode).toBe(200);
+    expect(preview.json()).toMatchObject({ totalAmount: 50_000, expectedTotal: 49_500, totalDifference: 500 });
+  });
+
+  it('ошибки ввода — 400 с понятным сообщением', async () => {
+    await call('GET', '/api/me', auth(ALI, groupId));
+    const noEaters = await call('POST', `/api/groups/${groupId}/bills/preview`, auth(ALI), {
+      serviceFeePercent: 15,
+      items: [{ name: 'Хаш', totalPrice: 45_000, shares: [] }],
+    });
+    expect(noEaters.statusCode).toBe(400);
+    expect(noEaters.json().message).toMatch(/^items\.0\.shares/);
+
+    const tooLow = await call('POST', `/api/groups/${groupId}/bills/preview`, auth(ALI), {
+      serviceFeePercent: 15,
+      receiptTotal: 1,
+      items: [{ name: 'Хаш', totalPrice: 45_000, shares: [{ participant: 'x' }] }],
+    });
+    expect(tooLow.statusCode).toBe(400);
+    expect(tooLow.json().message).toMatch(/меньше суммы позиций/);
+  });
+
+  it('гость, добавленный в этом же чеке, может быть плательщиком', async () => {
+    await call('GET', '/api/me', auth(ALI, groupId));
+    const me = (await call('GET', '/api/me', auth(ALI))).json();
+    const response = await call('POST', `/api/groups/${groupId}/bills`, auth(ALI), {
+      payer: { guestKey: 'g1' },
+      payerCard: { number: '9860123456789012' },
+      serviceFeePercent: 0,
+      guests: [{ key: 'g1', fullName: 'Kassir' }],
+      items: [{ name: 'Плов', totalPrice: 40_000, shares: [{ participant: me.user.id }, { participant: 'g1' }] }],
+    });
+    expect(response.statusCode).toBe(201);
+    const bill = await prisma.bill.findUniqueOrThrow({ where: { id: response.json().billId }, include: { payments: true } });
+    expect(bill.payerName).toBe('Kassir');
+    expect(bill.payments.find((p) => p.userId === bill.payerId)?.status).toBe('PAID');
+    expect(await prisma.user.count({ where: { fullName: 'Kassir' } })).toBe(1);
+  });
+
+  it('повтор с тем же clientRequestId не создаёт второй чек и не шлёт его в группу повторно', async () => {
+    const me = (await call('GET', '/api/me', auth(ALI, groupId))).json();
+    const payload = {
+      clientRequestId: '0b6b2a1e-0c5e-4a39-9f1f-3f0d7a7b2c11',
+      payer: { userId: me.user.id },
+      payerCard: { number: '8600123456789012' },
+      serviceFeePercent: 0,
+      items: [{ name: 'Плов', totalPrice: 40_000, shares: [{ participant: me.user.id }] }],
+    };
+    const [first, second, third] = await Promise.all([
+      call('POST', `/api/groups/${groupId}/bills`, auth(ALI), payload),
+      call('POST', `/api/groups/${groupId}/bills`, auth(ALI), payload),
+      call('POST', `/api/groups/${groupId}/bills`, auth(ALI), payload),
+    ]);
+    const ids = new Set([first, second, third].map((r) => r.json().billId));
+    expect(ids.size).toBe(1);
+    expect(await prisma.bill.count()).toBe(1);
+    expect(api.sendPhoto).toHaveBeenCalledTimes(1);
+
+    // Тот же ключ от другого пользователя — ошибка, а не чужой чек.
+    await call('GET', '/api/me', auth(BEK, groupId));
+    expect((await call('POST', `/api/groups/${groupId}/bills`, auth(BEK), payload)).statusCode).toBe(400);
+  });
+
+  it('если отправить в группу не вышло, чек всё равно сохранён', async () => {
+    api.sendPhoto.mockRejectedValue(new Error('Bad Request: not enough rights to send photos'));
+    const { response } = await createLunch();
+    expect(response.statusCode).toBe(201);
+    expect(response.json()).toMatchObject({ published: false, publishError: expect.stringContaining('not enough rights') });
+    expect(await prisma.bill.count()).toBe(1);
+  });
+
+  it('долги: «Qarzlarim», «To‘ladim» из приложения и отметки плательщика', async () => {
+    const { response, bek } = await createLunch();
+    const billId = response.json().billId;
+
+    const bekDebts = (await call('GET', '/api/debts', auth(BEK))).json();
+    expect(bekDebts.owedToMe).toEqual([]);
+    expect(bekDebts.myDebts).toHaveLength(1);
+    expect(bekDebts.myDebts[0]).toMatchObject({
+      billId,
+      groupTitle: 'Ofis',
+      payerName: 'Ali Valiyev',
+      payerCardNumber: '8600123456789012',
+      payerCardBank: 'Kapitalbank',
+      dishes: ['Лагман', 'Чай'],
+      amountDue: 52_900,
+      status: 'PENDING',
+    });
+
+    const aliView = (await call('GET', '/api/debts', auth(ALI))).json();
+    expect(aliView.myDebts).toEqual([]);
+    expect(aliView.owedToMe[0]).toMatchObject({ billId, pendingAmount: 57_500 });
+    const guest = aliView.owedToMe[0].debtors.find((d: { isGuest: boolean }) => d.isGuest);
+
+    // Бек платит из приложения — подпись в группе обновляется.
+    const pay = await call('POST', `/api/bills/${billId}/pay`, auth(BEK));
+    expect(pay.json()).toEqual({ result: 'CONFIRMED', message: '✅ To‘lov tasdiqlandi. Rahmat!' });
+    expect(api.editMessageCaption).toHaveBeenCalledTimes(1);
+    expect((await call('POST', `/api/bills/${billId}/pay`, auth(BEK))).json().result).toBe('ALREADY_PAID');
+
+    // Отмечать других может только плательщик.
+    const notPayer = await call('PUT', `/api/bills/${billId}/payments/${guest.userId}`, auth(BEK), { status: 'PAID' });
+    expect(notPayer.statusCode).toBe(403);
+    const byPayer = await call('PUT', `/api/bills/${billId}/payments/${guest.userId}`, auth(ALI), { status: 'PAID' });
+    expect(byPayer.json()).toEqual({ result: 'UPDATED' });
+    const again = await call('PUT', `/api/bills/${billId}/payments/${guest.userId}`, auth(ALI), { status: 'PAID' });
+    expect(again.json()).toEqual({ result: 'UNCHANGED' });
+
+    const after = (await call('GET', '/api/debts', auth(ALI))).json();
+    expect(after.owedToMe[0].pendingAmount).toBe(0);
+    expect((await call('GET', '/api/debts', auth(BEK))).json().myDebts[0].status).toBe('PAID');
+
+    // Плательщик может снять ошибочную отметку.
+    await call('PUT', `/api/bills/${billId}/payments/${bek}`, auth(ALI), { status: 'PENDING' });
+    expect((await call('GET', '/api/debts', auth(BEK))).json().myDebts[0].status).toBe('PENDING');
+  });
+});

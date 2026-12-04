@@ -18,6 +18,7 @@ export interface BillViewParticipant {
 /** Всё, что нужно для таблицы-картинки и подписи под ней. */
 export interface BillView {
   billId: string;
+  groupId: string;
   createdAt: Date;
   chatId: number;
   threadId: number | null;
@@ -65,6 +66,7 @@ export class BillViewService {
 
     return {
       billId: bill.id,
+      groupId: bill.groupId,
       createdAt: bill.createdAt,
       chatId: Number(bill.group.telegramChatId),
       threadId: bill.threadId,

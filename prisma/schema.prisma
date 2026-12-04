@@ -90,6 +90,8 @@ model Bill {
   // message_id фото с таблицей в теме «Obeti» (нужен, чтобы обновлять подпись).
   summaryMessageId  Int?     @map("summary_message_id")
   createdByUserId   String?  @map("created_by_user_id") @db.Uuid
+  // Ключ идемпотентности от Mini App: повтор запроса (обрыв связи) не создаёт второй чек.
+  clientRequestId   String?  @unique @map("client_request_id") @db.Uuid
   createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
   group    Group         @relation(fields: [groupId], references: [id])

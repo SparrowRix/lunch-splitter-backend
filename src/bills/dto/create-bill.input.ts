@@ -8,9 +8,10 @@ export interface CardInput {
 /**
  * Кто заплатил. Существующий человек группы (участник Telegram или ранее
  * добавленный гость) выбирается по userId; новый внешний плательщик — по имени,
- * для него создаётся гость в этой группе.
+ * для него создаётся гость в этой группе; гость, добавленный в этом же чеке, —
+ * по guestKey.
  */
-export type PayerInput = { userId: string } | { fullName: string };
+export type PayerInput = { userId: string } | { fullName: string } | { guestKey: string };
 
 export interface GuestInput {
   /** Временный ключ гостя в рамках запроса; по нему гостя указывают в позициях. */
@@ -35,6 +36,8 @@ export interface BillItemInput {
 export interface CreateBillInput {
   groupId: string;
   createdByUserId?: string;
+  /** Ключ идемпотентности (uuid) от клиента: повтор запроса вернёт уже созданный чек. */
+  clientRequestId?: string;
   payer: PayerInput;
   /** Карта плательщика. Если не передана — берётся сохранённая у плательщика. */
   payerCard?: CardInput;

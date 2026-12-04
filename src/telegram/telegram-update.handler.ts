@@ -6,6 +6,7 @@ import { BillPaymentsService } from '../bills/bill-payments.service';
 import { GroupsService, isTopicName, TelegramChat } from '../groups';
 import { BillPublisherService } from './bill-publisher.service';
 import { CONFIRM_MESSAGES, parsePaidCallbackData } from './bill-caption';
+import { MiniAppLinkService } from './mini-app-link.service';
 import { TELEGRAM_API } from './telegram.constants';
 
 const MEMBER_REFRESH_MS = 10 * 60 * 1000;
@@ -30,6 +31,7 @@ export class TelegramUpdateHandler {
     private readonly groups: GroupsService,
     private readonly payments: BillPaymentsService,
     private readonly publisher: BillPublisherService,
+    private readonly links: MiniAppLinkService,
     @Inject(TELEGRAM_API) private readonly api: Api | null,
   ) {
     this.topicName = config.get<string>('OBETI_TOPIC_NAME') ?? 'Obeti';
@@ -74,6 +76,17 @@ export class TelegramUpdateHandler {
     }
     await this.groups.setObetiThread(chat, message.message_thread_id);
     return 'Tayyor: tushlik cheklari endi shu mavzuga yuboriladi.';
+  }
+
+  /** /app в группе — ссылка на Mini App этой группы. */
+  async onAppCommand(message: Message): Promise<{ text: string; url?: string } | null> {
+    const chat = asGroupChat(message.chat);
+    if (!chat) return null;
+    const group = await this.groups.upsertGroup(chat);
+    const url = await this.links.groupLink(group.id);
+    return url
+      ? { text: 'Yangi chek qo‘shish va qarzlarni ko‘rish uchun ilovani oching:', url }
+      : { text: 'Ilova hali sozlanmagan (MINI_APP_SHORT_NAME).' };
   }
 
   /** Бота добавили в группу: запоминаем группу, добавившего и администраторов. */

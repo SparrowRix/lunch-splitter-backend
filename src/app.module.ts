@@ -1,11 +1,20 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
+import { ApiModule } from './api';
 import { BillsModule } from './bills';
 import { GroupsModule } from './groups';
 import { PrismaModule } from './prisma';
-import { TelegramModule } from './telegram';
+import { TelegramCoreModule, TelegramModule } from './telegram';
 
 @Module({
-  imports: [ConfigModule.forRoot({ isGlobal: true }), PrismaModule, BillsModule, GroupsModule, TelegramModule],
+  imports: [
+    ConfigModule.forRoot({ isGlobal: true }),
+    PrismaModule,
+    TelegramCoreModule,
+    BillsModule,
+    GroupsModule,
+    TelegramModule,
+    ApiModule,
+  ],
 })
 export class AppModule {}

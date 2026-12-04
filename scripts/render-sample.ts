@@ -10,7 +10,7 @@ const p = (name: string, dishes: string[], items: number, fee: number, isPayer =
 }) as BillView['participants'][number];
 
 const view: BillView = {
-  billId: 'demo', createdAt: new Date('2026-12-04T08:15:00Z'), chatId: -100, threadId: 1, summaryMessageId: null,
+  billId: 'demo', groupId: 'demo', createdAt: new Date('2026-12-04T08:15:00Z'), chatId: -100, threadId: 1, summaryMessageId: null,
   payerName: 'Alisher Valiyev', payerCardNumber: '8600123456789012', payerCardHolder: 'ALISHER VALIYEV', payerCardBank: 'Kapitalbank',
   subtotal: 258_000, serviceFeePercent: 15, serviceFeeAmount: 38_700, totalAmount: 296_700,
   participants: [

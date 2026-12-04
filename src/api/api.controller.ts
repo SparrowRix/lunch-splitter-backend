@@ -1,0 +1,203 @@
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  ForbiddenException,
+  Get,
+  HttpCode,
+  Logger,
+  NotFoundException,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Put,
+  UseGuards,
+} from '@nestjs/common';
+import { BillPaymentStatus } from '@prisma/client';
+import { AuthUser, CurrentUser, TelegramAuthGuard } from '../auth';
+import { BillPaymentsService, BillsService, DebtsService, SplitResult } from '../bills';
+import { GroupAccessService, isUuid } from '../groups';
+import { PrismaService } from '../prisma';
+import { BillPublisherService, CONFIRM_MESSAGES } from '../telegram';
+import {
+  BillCalculationBody,
+  billCalculationSchema,
+  CreateBillBody,
+  createBillSchema,
+  SetPaymentStatusBody,
+  setPaymentStatusSchema,
+  ZodPipe,
+} from './schemas';
+
+/** HTTP API для Telegram Mini App. Все запросы авторизуются initData. */
+@Controller('api')
+@UseGuards(TelegramAuthGuard)
+export class ApiController {
+  private readonly logger = new Logger(ApiController.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly access: GroupAccessService,
+    private readonly bills: BillsService,
+    private readonly payments: BillPaymentsService,
+    private readonly debts: DebtsService,
+    private readonly publisher: BillPublisherService,
+  ) {}
+
+  /** Кто я, мои группы и группа, из которой открыто приложение. */
+  @Get('me')
+  async me(@CurrentUser() auth: AuthUser) {
+    let startGroupId: string | null = null;
+    if (auth.startParam && isUuid(auth.startParam)) {
+      try {
+        startGroupId = (await this.access.assertMember(auth.startParam, auth)).id;
+      } catch (error) {
+        if (!(error instanceof ForbiddenException || error instanceof NotFoundException)) throw error;
+      }
+    }
+
+    const user = await this.prisma.user.findUniqueOrThrow({
+      where: { id: auth.userId },
+      include: {
+        memberships: {
+          where: { isActive: true, isGroupMember: true },
+          include: { group: true },
+          orderBy: { group: { title: 'asc' } },
+        },
+      },
+    });
+    return {
+      user: { id: user.id, fullName: user.fullName, card: cardOf(user) },
+      groups: user.memberships.map((m) => ({ id: m.group.id, title: m.group.title })),
+      startGroupId,
+    };
+  }
+
+  /** Участники группы и запомненные гости — для выбора едоков и плательщика. */
+  @Get('groups/:groupId/members')
+  async members(@CurrentUser() auth: AuthUser, @Param('groupId') groupId: string) {
+    const group = await this.access.assertMember(groupId, auth);
+    const members = await this.prisma.groupMember.findMany({
+      where: { groupId: group.id, isActive: true },
+      include: { user: true },
+      orderBy: [{ isGroupMember: 'desc' }, { user: { fullName: 'asc' } }],
+    });
+    return {
+      group: { id: group.id, title: group.title, hasObetiTopic: group.obetiThreadId !== null },
+      members: members.map((m) => ({
+        userId: m.userId,
+        fullName: m.user.fullName,
+        username: m.user.username,
+        isGuest: !m.isGroupMember,
+        isMe: m.userId === auth.userId,
+        card: cardOf(m.user),
+      })),
+    };
+  }
+
+  /** Расчёт без сохранения — Mini App показывает доли перед подтверждением. */
+  @Post('groups/:groupId/bills/preview')
+  @HttpCode(200)
+  async preview(
+    @CurrentUser() auth: AuthUser,
+    @Param('groupId') groupId: string,
+    @Body(new ZodPipe(billCalculationSchema)) body: BillCalculationBody,
+  ): Promise<SplitResult> {
+    await this.access.assertMember(groupId, auth);
+    return this.bills.preview(body);
+  }
+
+  /**
+   * Сохраняет чек и отправляет таблицу в тему «Obeti». Если отправить не удалось
+   * (бот не в группе, нет темы), чек всё равно сохранён — долги видны в Mini App.
+   */
+  @Post('groups/:groupId/bills')
+  async create(
+    @CurrentUser() auth: AuthUser,
+    @Param('groupId') groupId: string,
+    @Body(new ZodPipe(createBillSchema)) body: CreateBillBody,
+  ) {
+    const group = await this.access.assertMember(groupId, auth);
+    const { billId, split, duplicate } = await this.bills.createBill({
+      ...body,
+      groupId: group.id,
+      createdByUserId: auth.userId,
+    });
+    if (duplicate) {
+      // Повтор того же запроса: чек уже есть, второй раз в группу не отправляем.
+      const { summaryMessageId } = await this.prisma.bill.findUniqueOrThrow({ where: { id: billId } });
+      return { billId, totalAmount: split.totalAmount, published: summaryMessageId !== null, duplicate: true };
+    }
+    const publishing = this.publisher.publish(billId).then(
+      () => ({ published: true as const }),
+      (error: unknown) => {
+        this.logger.warn(`Чек ${billId} сохранён, но не отправлен в группу: ${String(error)}`);
+        return { published: false as const, publishError: errorMessage(error) };
+      },
+    );
+    // Долго ждать Telegram в Mini App не заставляем: отправка продолжится в фоне.
+    const outcome = await Promise.race([publishing, delay(PUBLISH_WAIT_MS).then(() => ({ published: false as const, publishPending: true }))]);
+    return { billId, totalAmount: split.totalAmount, ...outcome };
+  }
+
+  @Get('debts')
+  async myBalance(@CurrentUser() auth: AuthUser) {
+    const [myDebts, owedToMe] = await Promise.all([this.debts.myDebts(auth.userId), this.debts.owedToMe(auth.userId)]);
+    return { myDebts, owedToMe };
+  }
+
+  /** «To‘ladim» из Mini App — то же, что кнопка под фото. */
+  @Post('bills/:billId/pay')
+  @HttpCode(200)
+  async pay(@CurrentUser() auth: AuthUser, @Param('billId', ParseUUIDPipe) billId: string) {
+    const result = await this.payments.confirmByUser(billId, auth.userId);
+    if (result === 'BILL_NOT_FOUND') throw new NotFoundException(CONFIRM_MESSAGES[result]);
+    if (result === 'CONFIRMED') await this.refreshCaption(billId);
+    return { result, message: CONFIRM_MESSAGES[result] };
+  }
+
+  /** Плательщик отмечает, что участник вернул деньги (или снимает отметку). */
+  @Put('bills/:billId/payments/:userId')
+  async setPaymentStatus(
+    @CurrentUser() auth: AuthUser,
+    @Param('billId', ParseUUIDPipe) billId: string,
+    @Param('userId', ParseUUIDPipe) userId: string,
+    @Body(new ZodPipe(setPaymentStatusSchema)) body: SetPaymentStatusBody,
+  ) {
+    const result = await this.payments.setStatusByPayer(billId, auth.userId, userId, body.status as BillPaymentStatus);
+    switch (result) {
+      case 'BILL_NOT_FOUND':
+        throw new NotFoundException('Chek topilmadi');
+      case 'NOT_PAYER':
+        throw new ForbiddenException('Faqat to‘lovchi belgilay oladi');
+      case 'NOT_PARTICIPANT':
+        throw new BadRequestException('Bu odam chekda qarzdor emas');
+    }
+    if (result === 'UPDATED') await this.refreshCaption(billId);
+    return { result };
+  }
+
+  private async refreshCaption(billId: string): Promise<void> {
+    try {
+      await this.publisher.refreshCaption(billId);
+    } catch (error) {
+      this.logger.warn(`Подпись чека ${billId} не обновлена: ${String(error)}`);
+    }
+  }
+}
+
+function cardOf(user: { defaultCardNumber: string | null; defaultCardHolder: string | null; defaultCardBank: string | null }) {
+  return user.defaultCardNumber
+    ? { number: user.defaultCardNumber, holder: user.defaultCardHolder, bank: user.defaultCardBank }
+    : null;
+}
+
+const PUBLISH_WAIT_MS = 12_000;
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms).unref());
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}

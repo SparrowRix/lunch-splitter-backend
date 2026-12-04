@@ -16,6 +16,7 @@ const participant = (name: string, overrides: Partial<BillViewParticipant> = {})
 
 const view = (participants: BillViewParticipant[]): BillView => ({
   billId: 'b',
+  groupId: 'g',
   createdAt: new Date('2026-12-04T20:30:00Z'), // по Ташкенту уже 05.12
   chatId: -100,
   threadId: 7,

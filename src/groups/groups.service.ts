@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { Group } from '@prisma/client';
+import { Group, User } from '@prisma/client';
 import { PrismaService } from '../prisma';
 
 export interface TelegramChat {
@@ -39,15 +39,25 @@ export class GroupsService {
   async upsertMember(chat: TelegramChat, user: TelegramUser): Promise<void> {
     if (user.is_bot) return;
     const group = await this.upsertGroup(chat);
+    const saved = await this.upsertUser(user);
+    await this.addMember(group.id, saved.id);
+  }
+
+  /** Пользователь Telegram в БД (создаёт или обновляет имя/username). */
+  async upsertUser(user: Omit<TelegramUser, 'is_bot'>): Promise<User> {
     const fullName = displayName(user);
-    const saved = await this.prisma.user.upsert({
+    return this.prisma.user.upsert({
       where: { telegramId: BigInt(user.id) },
       create: { telegramId: BigInt(user.id), fullName, username: user.username ?? null },
       update: { fullName, username: user.username ?? null },
     });
+  }
+
+  /** Отмечает пользователя активным участником группы Telegram. */
+  async addMember(groupId: string, userId: string): Promise<void> {
     await this.prisma.groupMember.upsert({
-      where: { groupId_userId: { groupId: group.id, userId: saved.id } },
-      create: { groupId: group.id, userId: saved.id, isGroupMember: true },
+      where: { groupId_userId: { groupId, userId } },
+      create: { groupId, userId, isGroupMember: true },
       update: { isGroupMember: true, isActive: true },
     });
   }
