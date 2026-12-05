@@ -1,0 +1,112 @@
+# CLAUDE.md — lunch-splitter-backend
+
+Telegram-бот + HTTP API для Mini App: делит счёт за обед между коллегами в
+рабочей супергруппе (тема «Obeti»), шлёт в группу PNG-таблицу с кнопкой
+**To‘ladim** и ведёт долги. ТЗ (на узбекском): `docs/Telegram Lunch Splitter Prompt.md`.
+Интерфейс Mini App — отдельный репозиторий
+[lunch-splitter-frontend](https://github.com/SparrowRix/lunch-splitter-frontend)
+(локально рядом: `../lunch-splitter-frontend`).
+
+Пользователь общается по-русски — отвечать по-русски. Тексты для пользователей
+бота и Mini App — **на узбекском (латиница)**, как в ТЗ. Комментарии в коде — по-русски.
+
+## Стек
+
+NestJS 11 на Fastify · PostgreSQL 16 через Prisma 7 (`@prisma/adapter-pg`) · grammY ·
+`@napi-rs/canvas` + шрифт DejaVu из npm (PNG-таблица) · Anthropic SDK (Claude) · zod ·
+Jest + ts-jest. TypeScript 5.9, pnpm, Node 24.
+
+## Команды
+
+```powershell
+docker compose up -d     # PostgreSQL на 127.0.0.1:5433
+pnpm install
+pnpm prisma:deploy       # применить миграции
+pnpm typecheck
+pnpm test                # unit-тесты (src/**/*.spec.ts), без БД
+pnpm test:int            # интеграционные (test/*.int-spec.ts): нужна БД; Telegram и Claude — фейковые
+pnpm start:dev           # API + бот (long polling) на :3000
+pnpm dev:seed            # демо-группа + ссылки «войти как участник» для браузера без Telegram
+pnpm demo:render x.png   # как выглядит таблица чека
+```
+
+После каждой правки — `pnpm typecheck` и тесты; работа не готова, пока они не зелёные.
+
+## Устройство `src/`
+
+- `bills/domain/` — чистая логика без Nest/Prisma: `split-calculator.ts` (деление
+  чека), `largest-remainder.ts`, `card-number.ts`.
+- `bills/` — `BillsService` (создание чека в одной транзакции), `BillViewService`
+  (данные для таблицы/подписи), `BillPaymentsService` (To‘ladim, отметки
+  плательщика), `DebtsService` («Qarzlarim» / «Menga qarzdorlar»), `render/` (PNG).
+- `groups/` — группы, участники, тема «Obeti»; `GroupAccessService` пускает в группу
+  только участников (неизвестных проверяет через `getChatMember` и запоминает).
+- `telegram/` — бот: `TelegramUpdateHandler` (логика на объектах Bot API, без
+  grammY Context — так тестируется), `TelegramBotRunner` (подключение к grammY),
+  `BillPublisherService` (sendPhoto + обновление подписи), `bill-caption.ts`.
+- `auth/` — проверка подписи `initData` Mini App (`Authorization: tma …`).
+- `api/` — контроллеры под `/api`, тела проверяются zod (`ZodPipe`).
+- `receipts/` — распознавание фото чека через Claude и нормализация ответа.
+- `prisma/` — `PrismaService`; схема и миграции — в `prisma/` в корне.
+
+## Ключевые решения (не менять без причины)
+
+- **Деньги — целые сумы (UZS), `Int`.** Доли считаются методом наибольших остатков:
+  сумма долей позиции = её цена, Σ к оплате = «Итого к оплате» ровно. Сбор делится
+  пропорционально уже округлённым долям блюд. Тай-брейк сдвигается по номеру
+  позиции, чтобы лишний сум не доставался всегда одному.
+- Если указан итог из чека (`receiptTotal`), он главный: сбор = итог − сумма позиций.
+- Telegram id — `BigInt`. Схема шире ТЗ: `groups` + `group_members`
+  (`isGroupMember=false` — гость, добавленный вручную), гости и внешний плательщик —
+  пользователи без `telegramId`. Данные плательщика и карта копируются в `bills`.
+- Плательщику создаётся строка `bill_payments` сразу в статусе `PAID`.
+- To‘ladim — условный `updateMany` PENDING→PAID: повтор и гонка подтверждают один раз.
+- Создание чека идемпотентно по `clientRequestId` (uuid от Mini App).
+- Отправка в группу: Mini App ждёт её не дольше 12 с, дальше — в фоне; таймаут
+  запросов grammY — `TELEGRAM_TIMEOUT_SECONDS` (40 с, больше 30 с long polling).
+  Чек сохраняется, даже если отправить в группу не удалось.
+- Mini App: либо отдельный адрес + `CORS_ORIGINS`, либо `WEBAPP_DIST` — путь к `dist`
+  фронтенда, тогда сервер раздаёт его сам.
+- Claude для чеков: модель `claude-opus-5-5` (`RECEIPT_MODEL`), vision + structured
+  outputs (`output_config.format` json_schema), `effort: 'medium'`, серверный
+  fallback при отказе (`betas: ['server-side-fallback-2026-07-01']`, `fallbacks: 'default'`).
+  Результат только заполняет форму. Лимит — `RECEIPT_RECOGNITION_PER_HOUR` на
+  пользователя. Без `ANTHROPIC_API_KEY` функция выключена (`/api/me` → `features`).
+
+## Подводные камни (уже наступали)
+
+- **Порт 5433, не 5432**: на машине разработчика 5432 занят другим PostgreSQL.
+  В `docker-compose.yml` зафиксирован `name: lunch-splitter` — это сохраняет прежние
+  контейнер и том данных. Образ — `postgres:16-alpine` (том создан PG 16; 17 его не прочитает).
+- `prisma migrate dev` в неинтерактивной среде не работает. Новая миграция:
+  `pnpm exec prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --script`
+  → в `prisma/migrations/<timestamp>_<name>/migration.sql`, затем `pnpm prisma:deploy`
+  и `pnpm prisma:generate`.
+- Prisma 7 + adapter-pg пишет `timestamptz` по часовому поясу сессии — в пуле зашито
+  `-c TimeZone=UTC` (`createPgAdapter`). Даты для людей — по `Asia/Tashkent`.
+- Nest сам ставит 404-обработчик Fastify: SPA-фолбэк сделан маршрутом `GET /*`,
+  не `setNotFoundHandler`.
+- Фото в base64 не влезают в лимит Fastify 1 МБ — `bodyLimit` 8 МБ в `http-adapter.ts`;
+  в тестах использовать `createHttpAdapter()`.
+- `@napi-rs/canvas` держит нативный хендл — в `jest.int.config.js` стоит `forceExit`.
+- `TelegramUpdateHandler` кэширует участников в памяти — в тестах модуль
+  пересобирается перед каждым тестом.
+- Из корпоративной сети разработчика Node иногда не достаёт до `api.telegram.org`
+  (таймаут соединения), хотя PowerShell достаёт. Anthropic API доступен.
+
+## Соглашения
+
+- Версии зависимостей — точные (`--save-exact`), берём релизы не моложе 2–3 недель;
+  не переходить на мажоры без обсуждения (Nest 12, TypeScript 7, Prisma 8 не берём).
+- Unit-тесты рядом с кодом (`*.spec.ts`); интеграционные — `test/*.int-spec.ts`,
+  с настоящей БД и фейковыми Telegram API / клиентом Claude (настоящий вызов модели
+  стоит денег).
+- Ветка — `master`. Коммиты делать по просьбе пользователя; пушит пользователь сам.
+- Секреты только в `.env` (в git не попадает); новые настройки — и в `.env.example`.
+
+## Что ещё не проверено вживую
+
+- Бот с настоящим токеном в настоящей группе (нужны `BOT_TOKEN`, `/setprivacy` → Disable,
+  бот-администратор).
+- Mini App в Telegram (нужен HTTPS-адрес и `/newapp` в @BotFather → `MINI_APP_SHORT_NAME`).
+- Распознавание чека настоящей моделью (нужен `ANTHROPIC_API_KEY`).
