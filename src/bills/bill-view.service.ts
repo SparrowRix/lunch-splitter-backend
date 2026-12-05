@@ -53,7 +53,7 @@ export class BillViewService {
     for (const item of bill.items) {
       const ratioSum = item.shares.reduce((acc, s) => acc + s.shareRatio, 0);
       for (const share of item.shares) {
-        const label = item.shares.length > 1 ? `${item.name} ${fraction(share.shareRatio, ratioSum)}` : item.name;
+        const label = shareLabel(item.name, item.quantity.toNumber(), share.shareRatio, ratioSum, item.shares.length);
         const list = dishesByUser.get(share.userId) ?? [];
         list.push(label);
         dishesByUser.set(share.userId, list);
@@ -96,6 +96,17 @@ export class BillViewService {
   async setSummaryMessageId(billId: string, messageId: number): Promise<void> {
     await this.prisma.bill.update({ where: { id: billId }, data: { summaryMessageId: messageId } });
   }
+}
+
+/**
+ * Что человек ел из позиции: «Хаш» — один на всю позицию; «Шашлык 3 dona» —
+ * делили по штукам (сумма долей = количеству, 1 + 3 + 2 из 6); иначе дробь —
+ * «Чай с лимоном 1/4», «Плов 2/4».
+ */
+export function shareLabel(name: string, quantity: number, ratio: number, ratioSum: number, sharesCount: number): string {
+  if (sharesCount <= 1) return name;
+  if (Number.isInteger(quantity) && quantity >= 2 && ratioSum === quantity) return `${name} ${ratio} dona`;
+  return `${name} ${fraction(ratio, ratioSum)}`;
 }
 
 function fraction(numerator: number, denominator: number): string {

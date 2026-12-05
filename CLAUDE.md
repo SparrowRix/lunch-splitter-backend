@@ -79,6 +79,9 @@ pnpm demo:render x.png   # как выглядит таблица чека
   после нажатия становится «✅ To‘langan» (editMessageReplyMarkup).
 - После To‘ladim (группа, личка или Mini App) бот шлёт нажавшему квитанцию в личку
   (`notifyPaid`): Kimga / Nima uchun / Qancha; 403 молча пропускается.
+- Что человек ел (`shareLabel` в `bill-view.service.ts`, для таблицы, личных сообщений и
+  Mini App): один едок — название; сумма долей = целому количеству ≥ 2 — «Шашлык 3 dona»
+  (Mini App делил по штукам); иначе дробь — «Чай с лимоном 1/4».
 - Плательщику создаётся строка `bill_payments` сразу в статусе `PAID`.
 - История для Mini App: `GET /api/groups/:id/bills?limit=` (до 50), `GET /api/bills/:id`
   (только участникам группы чека), `GET /api/groups/:id/stats?period=week|month|year`.

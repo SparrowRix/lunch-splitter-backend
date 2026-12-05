@@ -410,6 +410,41 @@ describe('HTTP API Mini App (PostgreSQL + фейковый Bot API)', () => {
     expect((await call('GET', `/api/groups/${groupId}/stats?period=day`, auth(ALI))).statusCode).toBe(400);
   });
 
+  it('деление по штукам: шашлык 1/3/2 из 6 — суммы и подписи «N dona»', async () => {
+    await call('GET', '/api/me', auth(BEK, groupId));
+    const members = (await call('GET', `/api/groups/${groupId}/members`, auth(ALI))).json();
+    const ali = members.members.find((m: { fullName: string }) => m.fullName === 'Ali Valiyev').userId;
+    const bek = members.members.find((m: { fullName: string }) => m.fullName === 'Bek').userId;
+    const response = await call('POST', `/api/groups/${groupId}/bills`, auth(ALI), {
+      payer: { userId: ali },
+      payerCard: { number: '8600123456789012' },
+      serviceFeePercent: 0,
+      guests: [{ key: 'g1', fullName: 'Vali' }],
+      items: [
+        {
+          name: 'Шашлык',
+          quantity: 6,
+          totalPrice: 90_000,
+          shares: [
+            { participant: ali, ratio: 1 },
+            { participant: bek, ratio: 3 },
+            { participant: 'g1', ratio: 2 },
+          ],
+        },
+      ],
+    });
+    expect(response.statusCode).toBe(201);
+    const details = (await call('GET', `/api/bills/${response.json().billId}`, auth(ALI))).json();
+    const rows = details.participants.map((p: { name: string; amountDue: number; dishes: string[] }) => [p.name, p.amountDue, p.dishes]);
+    expect(rows).toEqual(
+      expect.arrayContaining([
+        ['Ali Valiyev', 15_000, ['Шашлык 1 dona']],
+        ['Bek', 45_000, ['Шашлык 3 dona']],
+        ['Vali', 30_000, ['Шашлык 2 dona']],
+      ]),
+    );
+  });
+
   it('«Mening kartalarim»: добавить, сделать основной, удалить; чужие карты недоступны', async () => {
     const list = async (who: { id: number; first_name: string } = ALI) => (await call('GET', '/api/cards', auth(who))).json().cards as { id: string; number: string; isPrimary: boolean }[];
     const brief = (cards: { number: string; isPrimary: boolean }[]) => cards.map((c) => `${c.number}${c.isPrimary ? '*' : ''}`);

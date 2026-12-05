@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { BillPaymentStatus } from '@prisma/client';
 import { PrismaService } from '../prisma';
+import { shareLabel } from './bill-view.service';
 
 export const RECENT_BILLS_DEFAULT = 20;
 export const RECENT_BILLS_MAX = 50;
@@ -128,7 +129,7 @@ export class GroupHistoryService {
     for (const item of bill.items) {
       const ratioSum = item.shares.reduce((acc, s) => acc + s.shareRatio, 0);
       for (const share of item.shares) {
-        const label = item.shares.length > 1 ? `${item.name} ${fraction(share.shareRatio, ratioSum)}` : item.name;
+        const label = shareLabel(item.name, item.quantity.toNumber(), share.shareRatio, ratioSum, item.shares.length);
         dishesByUser.set(share.userId, [...(dishesByUser.get(share.userId) ?? []), label]);
       }
     }
@@ -270,10 +271,4 @@ export function makeBuckets(period: StatsPeriod, now: Date): { label: string; fr
     const start = todayLocal - (6 - i) * DAY_MS;
     return { label: WEEKDAYS[new Date(start).getUTCDay()], from: toUtc(start) };
   });
-}
-
-function fraction(numerator: number, denominator: number): string {
-  const gcd = (a: number, b: number): number => (b === 0 ? a : gcd(b, a % b));
-  const d = gcd(numerator, denominator);
-  return `${numerator / d}/${denominator / d}`;
 }
