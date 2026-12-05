@@ -1,0 +1,6 @@
+# HTTPS-сертификат Caddy получает и продлевает сам (Let's Encrypt).
+# Для этого DOMAIN должен указывать на IP сервера, а порты 80 и 443 — быть открыты.
+{$DOMAIN} {
+	encode zstd gzip
+	reverse_proxy app:3000
+}

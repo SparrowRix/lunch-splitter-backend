@@ -1,0 +1,63 @@
+# Сервер: PostgreSQL + backend с Mini App + Caddy (HTTPS от Let's Encrypt).
+# Запуск из папки deploy/:  docker compose -f docker-compose.prod.yml up -d --build
+# Настройки — deploy/.env (образец: .env.prod.example). Подробно — DEPLOY.md.
+name: lunch-splitter-prod
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: lunch
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?задайте POSTGRES_PASSWORD в deploy/.env}
+      POSTGRES_DB: lunch_splitter
+      TZ: UTC
+      PGTZ: UTC
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    # Порт наружу не открываем: база доступна только контейнерам.
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U lunch -d lunch_splitter']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  app:
+    build:
+      context: ../..
+      dockerfile: lunch-splitter-backend/deploy/Dockerfile
+    image: lunch-splitter-app
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      # environment сильнее env_file: адрес базы всегда внутренний.
+      DATABASE_URL: postgresql://lunch:${POSTGRES_PASSWORD}@postgres:5432/lunch_splitter
+      WEBAPP_DIST: /app/webapp
+      CORS_ORIGINS: ''
+    depends_on:
+      postgres:
+        condition: service_healthy
+    logging:
+      driver: json-file
+      options: { max-size: 10m, max-file: '3' }
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:?задайте DOMAIN в deploy/.env}
+    ports:
+      - '80:80'
+      - '443:443'
+      - '443:443/udp'
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - app
+
+volumes:
+  pg-data:
+  caddy-data:
+  caddy-config:

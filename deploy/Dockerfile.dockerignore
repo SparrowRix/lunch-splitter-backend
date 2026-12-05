@@ -1,0 +1,10 @@
+# Контекст сборки — родительская папка с обоими репозиториями.
+# Docker берёт этот файл, потому что он лежит рядом с Dockerfile и называется <Dockerfile>.dockerignore.
+**/node_modules
+**/dist
+**/.git
+**/.env
+**/.env.*
+**/*.log
+**/coverage
+lunch-splitter-backend/deploy/backups

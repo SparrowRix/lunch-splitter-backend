@@ -88,6 +88,15 @@ pnpm demo:render x.png   # как выглядит таблица чека
   Результат только заполняет форму. Лимит — `RECEIPT_RECOGNITION_PER_HOUR` на
   пользователя. Без `ANTHROPIC_API_KEY` функция выключена (`/api/me` → `features`).
 
+## Деплой
+
+`deploy/` — сервер (Oracle Cloud Always Free, ARM): `Dockerfile` собирает backend и
+Mini App в один образ (контекст — родительская папка с обоими репозиториями,
+исключения — `Dockerfile.dockerignore`), `docker-compose.prod.yml` — postgres + app +
+Caddy (HTTPS для `DOMAIN`), `backup.sh` — pg_dump по cron. Миграции применяются при
+старте контейнера. Пошагово — `deploy/DEPLOY.md`. Образ на Debian slim (glibc для
+`@napi-rs/canvas`), с `openssl` для движка миграций Prisma.
+
 ## Подводные камни (уже наступали)
 
 - **Порт 5433, не 5432**: на машине разработчика 5432 занят другим PostgreSQL.
