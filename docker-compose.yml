@@ -1,0 +1,22 @@
+# Локальный PostgreSQL для разработки и интеграционных тестов.
+# name зафиксирован, чтобы контейнер и том данных были те же, что и до
+# разделения репозиториев (раньше compose жил в папке lunch-splitter).
+name: lunch-splitter
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: lunch-splitter-postgres
+    environment:
+      POSTGRES_USER: lunch
+      POSTGRES_PASSWORD: lunch
+      POSTGRES_DB: lunch_splitter
+      TZ: UTC
+      PGTZ: UTC
+    ports:
+      - '5433:5432'
+    volumes:
+      - lunch-splitter-pg:/var/lib/postgresql/data
+
+volumes:
+  lunch-splitter-pg:
