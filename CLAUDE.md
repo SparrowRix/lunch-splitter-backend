@@ -118,6 +118,11 @@ Caddy (HTTPS для `DOMAIN`), `backup.sh` — pg_dump по cron. Миграци
   `-c TimeZone=UTC` (`createPgAdapter`). Даты для людей — по `Asia/Tashkent`.
 - Nest сам ставит 404-обработчик Fastify: SPA-фолбэк сделан маршрутом `GET /*`,
   не `setNotFoundHandler`.
+- `@fastify/static` с `wildcard: false` помнит только файлы dist на момент запуска; после
+  пересборки фронтенда новые ассеты отдаёт SPA-маршрут `GET /*`. Несуществующий файл
+  с расширением — 404, а не index.html (иначе вместо JS приходит HTML и Mini App пустой).
+  index.html отдаётся с `no-store` (WebView Telegram на Android держал старую страницу),
+  ассеты с хэшем — `immutable` на год.
 - Фото в base64 не влезают в лимит Fastify 1 МБ — `bodyLimit` 8 МБ в `http-adapter.ts`;
   в тестах использовать `createHttpAdapter()`.
 - **Не запускать Nest через tsx/esbuild**: они не пишут `emitDecoratorMetadata`, и

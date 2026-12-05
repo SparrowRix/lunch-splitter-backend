@@ -1,6 +1,6 @@
 import 'reflect-metadata';
-import { existsSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync, statSync } from 'node:fs';
+import { relative, resolve, sep } from 'node:path';
 import fastifyStatic from '@fastify/static';
 import { Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
@@ -51,14 +51,42 @@ async function serveMiniApp(app: NestFastifyApplication): Promise<void> {
   }
 
   const fastify = app.getHttpAdapter().getInstance();
-  await fastify.register(fastifyStatic, { root, wildcard: false });
+  await fastify.register(fastifyStatic, {
+    root,
+    wildcard: false,
+    cacheControl: false,
+    // index.html не кэшировать: WebView Telegram на Android иначе держит старую
+    // страницу со ссылками на ассеты прошлой сборки, и Mini App открывается пустым.
+    // Ассеты с хэшем в имени не меняются — их можно кэшировать надолго.
+    setHeaders: (res, filePath) => {
+      res.header(
+        'Cache-Control',
+        filePath.endsWith('.html') ? 'no-store, must-revalidate' : 'public, max-age=31536000, immutable',
+      );
+    },
+  });
   // SPA: всё, что не /api и не файл из dist, — index.html. Отдельным маршрутом,
   // а не setNotFoundHandler: обработчик 404 уже занят Nest. Маршруты /api/...
   // конкретнее, чем /*, и в роутере Fastify побеждают.
+  const notFound = { statusCode: 404, message: 'Not Found' };
   fastify.get('/*', (request, reply) => {
-    if (request.url.startsWith('/api/')) {
-      return reply.code(404).send({ statusCode: 404, message: 'Not Found' });
+    let path: string;
+    try {
+      path = decodeURIComponent(request.url.split('?')[0]);
+    } catch {
+      return reply.code(400).send({ statusCode: 400, message: 'Bad Request' });
     }
+    if (path.startsWith('/api/')) return reply.code(404).send(notFound);
+
+    // wildcard: false знает только файлы, что были в dist при запуске. После
+    // пересборки фронтенда у ассетов новые имена — отдаём их отсюда, без перезапуска.
+    const file = resolve(root, `.${path}`);
+    if (file.startsWith(root + sep) && existsSync(file) && statSync(file).isFile()) {
+      return reply.sendFile(relative(root, file).split(sep).join('/'));
+    }
+    // Нет такого файла — 404, а не index.html: иначе браузер получает HTML вместо
+    // JS и Mini App открывается пустым экраном.
+    if (/\.[a-z0-9]+$/i.test(path)) return reply.code(404).send(notFound);
     return reply.sendFile('index.html');
   });
 }
