@@ -22,11 +22,12 @@ export class TelegramBotRunner implements OnApplicationBootstrap, OnModuleDestro
     }
     const bot = this.bot;
 
-    bot.command('start', (ctx) =>
-      ctx.chat.type === 'private'
-        ? ctx.reply('Salom! Men tushlik cheklarini bo‘lishib hisoblayman. Meni ishxona guruhiga qo‘shing.')
-        : undefined,
-    );
+    bot.command('start', async (ctx) => {
+      if (ctx.chat.type !== 'private') return;
+      // ctx.match — параметр из t.me/<bot>?start=…, например my_<billId> от «Mening summam».
+      const reply = await this.handler.onPrivateStart(ctx.message!, ctx.match);
+      if (reply) await ctx.reply(reply);
+    });
     bot.command('obeti', async (ctx) => {
       await this.handler.onGroupMessage(ctx.message!);
       const reply = await this.handler.onObetiCommand(ctx.message!);
@@ -46,7 +47,9 @@ export class TelegramBotRunner implements OnApplicationBootstrap, OnModuleDestro
     bot.on('chat_member', (ctx) => this.handler.onChatMember(ctx.chatMember));
     bot.on('callback_query:data', async (ctx) => {
       const answer = await this.handler.onCallbackQuery(ctx.callbackQuery);
-      await ctx.answerCallbackQuery(answer ? { text: answer.text } : undefined);
+      await ctx.answerCallbackQuery(
+        answer ? { text: answer.text, show_alert: answer.showAlert, url: answer.url } : undefined,
+      );
     });
     bot.catch((error) => this.logger.error(`Ошибка обработки апдейта: ${String(error.error)}`, error.stack));
 

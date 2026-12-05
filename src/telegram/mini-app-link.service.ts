@@ -24,10 +24,21 @@ export class MiniAppLinkService {
   async groupLink(groupId: string): Promise<string | null> {
     const shortName = this.config.get<string>('MINI_APP_SHORT_NAME');
     if (!shortName) return null;
+    const username = await this.username();
+    return username ? `https://t.me/${username}/${shortName}?startapp=${groupId}` : null;
+  }
+
+  /** Личный чат с ботом с параметром /start: https://t.me/<bot>?start=<payload>. */
+  async startLink(payload: string): Promise<string | null> {
+    const username = await this.username();
+    return username ? `https://t.me/${username}?start=${payload}` : null;
+  }
+
+  private async username(): Promise<string | null> {
     if (!this.botUsername) {
       if (!this.api) return null;
       this.botUsername = (await this.api.getMe()).username;
     }
-    return `https://t.me/${this.botUsername}/${shortName}?startapp=${groupId}`;
+    return this.botUsername;
   }
 }

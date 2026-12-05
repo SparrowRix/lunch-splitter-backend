@@ -32,7 +32,7 @@ pnpm install
 copy .env.example .env          # и заполнить нужное
 pnpm prisma:deploy              # миграции
 pnpm test                       # unit-тесты
-pnpm test:int                   # интеграционные тесты на БД (Telegram и Claude — фейковые)
+pnpm test:int                   # интеграционные тесты в отдельной базе <имя>_test (Telegram и Claude — фейковые)
 pnpm start:dev                  # API + бот (long polling) на :3000
 ```
 

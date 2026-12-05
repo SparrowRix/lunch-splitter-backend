@@ -2,7 +2,16 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { Api, GrammyError, InlineKeyboard, InputFile } from 'grammy';
 import { BillViewService } from '../bills/bill-view.service';
 import { renderBillTable } from '../bills/render/bill-table.renderer';
-import { buildBillCaption, PAID_BUTTON_TEXT, paidCallbackData } from './bill-caption';
+import { BillView } from '../bills/bill-view.service';
+import {
+  buildBillCaption,
+  buildPaidReceipt,
+  cardCopyButton,
+  MY_AMOUNT_BUTTON_TEXT,
+  myAmountCallbackData,
+  PAID_BUTTON_TEXT,
+  paidCallbackData,
+} from './bill-caption';
 import { MiniAppLinkService } from './mini-app-link.service';
 import { TELEGRAM_API } from './telegram.constants';
 
@@ -35,7 +44,7 @@ export class BillPublisherService {
       message_thread_id: view.threadId,
       caption: buildBillCaption(view),
       parse_mode: 'HTML',
-      reply_markup: await this.keyboard(billId, view.groupId),
+      reply_markup: await this.keyboard(view),
     });
     await this.bills.setSummaryMessageId(billId, message.message_id);
     return message.message_id;
@@ -50,7 +59,7 @@ export class BillPublisherService {
       await api.editMessageCaption(view.chatId, view.summaryMessageId, {
         caption: buildBillCaption(view),
         parse_mode: 'HTML',
-        reply_markup: await this.keyboard(billId, view.groupId),
+        reply_markup: await this.keyboard(view),
       });
     } catch (error) {
       // Два быстрых нажатия могут дать одинаковую подпись — это не ошибка.
@@ -59,16 +68,45 @@ export class BillPublisherService {
     }
   }
 
+  /**
+   * После «To‘ladim» (в группе, в личке или в Mini App) — квитанция в личку тому,
+   * кто перевёл: кому, за что и сколько. Если бот ему писать не может (не открывал
+   * бота), молча пропускаем: оплата уже отмечена, подпись в группе обновлена.
+   */
+  async notifyPaid(billId: string, who: { userId: string } | { telegramId: number }): Promise<void> {
+    if (!this.api) return;
+    const view = await this.bills.getBillView(billId);
+    const participant = view.participants.find((p) =>
+      'userId' in who ? p.userId === who.userId : p.telegramId === who.telegramId,
+    );
+    if (!participant || participant.telegramId === null || participant.status !== 'PAID') return;
+    try {
+      await this.api.sendMessage(participant.telegramId, buildPaidReceipt(view, participant), { parse_mode: 'HTML' });
+    } catch (error) {
+      if (error instanceof GrammyError && (error.error_code === 403 || /chat not found/i.test(error.description))) return;
+      this.logger.warn(`Квитанция об оплате чека ${billId} не отправлена: ${String(error)}`);
+    }
+  }
+
   private requireApi(): Api {
     if (!this.api) throw new Error('Бот выключен: задайте BOT_TOKEN');
     return this.api;
   }
 
-  /** «To‘ladim» и, если Mini App настроен, ссылка на него (долги, карта для копирования). */
-  private async keyboard(billId: string, groupId: string): Promise<InlineKeyboard> {
-    const keyboard = new InlineKeyboard().text(PAID_BUTTON_TEXT, paidCallbackData(billId));
-    const link = await this.links.groupLink(groupId).catch(() => null);
-    return link ? keyboard.url(APP_BUTTON_TEXT, link) : keyboard;
+  /**
+   * «To‘ladim» и, если Mini App настроен, ссылка на него; ниже — «Mening summam»
+   * (своя сумма приходит в личку) и копирование карты без пробелов.
+   */
+  private async keyboard(view: BillView): Promise<InlineKeyboard> {
+    const keyboard = new InlineKeyboard().text(PAID_BUTTON_TEXT, paidCallbackData(view.billId));
+    const link = await this.links.groupLink(view.groupId).catch(() => null);
+    if (link) keyboard.url(APP_BUTTON_TEXT, link);
+    if (view.participants.some((p) => !p.isPayer && p.status === 'PENDING')) {
+      keyboard.row().text(MY_AMOUNT_BUTTON_TEXT, myAmountCallbackData(view.billId));
+    }
+    const card = cardCopyButton(view.payerCardNumber);
+    if (card) keyboard.row().copyText(card.text, card.copy);
+    return keyboard;
   }
 }
 

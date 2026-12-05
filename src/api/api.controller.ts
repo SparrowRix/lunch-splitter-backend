@@ -15,7 +15,15 @@ import {
 } from '@nestjs/common';
 import { BillPaymentStatus } from '@prisma/client';
 import { AuthUser, CurrentUser, TelegramAuthGuard } from '../auth';
-import { BillPaymentsService, BillsService, DebtsService, SplitResult } from '../bills';
+import {
+  BillPaymentsService,
+  BillsService,
+  CARD_ORDER,
+  DebtsService,
+  MAX_CARDS_PER_USER,
+  SplitResult,
+  toSavedCard,
+} from '../bills';
 import { GroupAccessService, isUuid } from '../groups';
 import { PrismaService } from '../prisma';
 import { ReceiptRecognitionService } from '../receipts';
@@ -61,6 +69,7 @@ export class ApiController {
     const user = await this.prisma.user.findUniqueOrThrow({
       where: { id: auth.userId },
       include: {
+        cards: CARDS_QUERY,
         memberships: {
           where: { isActive: true, isGroupMember: true },
           include: { group: true },
@@ -69,7 +78,7 @@ export class ApiController {
       },
     });
     return {
-      user: { id: user.id, fullName: user.fullName, card: cardOf(user) },
+      user: { id: user.id, fullName: user.fullName, ...cardsOf(user.cards) },
       groups: user.memberships.map((m) => ({ id: m.group.id, title: m.group.title })),
       startGroupId,
       // Без ключа Anthropic Mini App прячет кнопку «Chekni skanerlash».
@@ -83,7 +92,7 @@ export class ApiController {
     const group = await this.access.assertMember(groupId, auth);
     const members = await this.prisma.groupMember.findMany({
       where: { groupId: group.id, isActive: true },
-      include: { user: true },
+      include: { user: { include: { cards: CARDS_QUERY } } },
       orderBy: [{ isGroupMember: 'desc' }, { user: { fullName: 'asc' } }],
     });
     return {
@@ -94,7 +103,7 @@ export class ApiController {
         username: m.user.username,
         isGuest: !m.isGroupMember,
         isMe: m.userId === auth.userId,
-        card: cardOf(m.user),
+        ...cardsOf(m.user.cards),
       })),
     };
   }
@@ -156,7 +165,12 @@ export class ApiController {
   async pay(@CurrentUser() auth: AuthUser, @Param('billId', ParseUUIDPipe) billId: string) {
     const result = await this.payments.confirmByUser(billId, auth.userId);
     if (result === 'BILL_NOT_FOUND') throw new NotFoundException(CONFIRM_MESSAGES[result]);
-    if (result === 'CONFIRMED') await this.refreshCaption(billId);
+    if (result === 'CONFIRMED') {
+      await this.refreshCaption(billId);
+      await this.publisher
+        .notifyPaid(billId, { userId: auth.userId })
+        .catch((error) => this.logger.warn(`Квитанция по чеку ${billId} не отправлена: ${String(error)}`));
+    }
     return { result, message: CONFIRM_MESSAGES[result] };
   }
 
@@ -190,10 +204,16 @@ export class ApiController {
   }
 }
 
-function cardOf(user: { defaultCardNumber: string | null; defaultCardHolder: string | null; defaultCardBank: string | null }) {
-  return user.defaultCardNumber
-    ? { number: user.defaultCardNumber, holder: user.defaultCardHolder, bank: user.defaultCardBank }
-    : null;
+/** Сохранённые карты: основная, затем последние использованные. */
+const CARDS_QUERY = { orderBy: CARD_ORDER, take: MAX_CARDS_PER_USER };
+
+/**
+ * cards — все сохранённые карты (Mini App даёт выбрать или добавить новую);
+ * card — основная (первая), для клиентов, которые знают только одну.
+ */
+function cardsOf(cards: Parameters<typeof toSavedCard>[0][]) {
+  const list = cards.map(toSavedCard);
+  return { cards: list, card: list[0] ?? null };
 }
 
 const PUBLISH_WAIT_MS = 12_000;

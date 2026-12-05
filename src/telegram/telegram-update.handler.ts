@@ -1,19 +1,42 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import type { Api } from 'grammy';
+import { Api, GrammyError, InlineKeyboard } from 'grammy';
 import type { CallbackQuery, Chat, ChatMemberUpdated, Message } from 'grammy/types';
 import { BillPaymentsService } from '../bills/bill-payments.service';
+import { BillViewService } from '../bills/bill-view.service';
+import { formatMoney } from '../bills/render/format';
 import { GroupsService, isTopicName, TelegramChat } from '../groups';
 import { BillPublisherService } from './bill-publisher.service';
-import { CONFIRM_MESSAGES, parsePaidCallbackData } from './bill-caption';
+import {
+  buildMyAmountMessage,
+  CONFIRM_MESSAGES,
+  myAmountStartPayload,
+  PAY_BUTTON_DONE,
+  PAY_BUTTON_PENDING,
+  paidCallbackData,
+  parseMyAmountCallbackData,
+  parseMyAmountStartPayload,
+  parsePaidCallbackData,
+} from './bill-caption';
 import { MiniAppLinkService } from './mini-app-link.service';
 import { TELEGRAM_API } from './telegram.constants';
 
 const MEMBER_REFRESH_MS = 10 * 60 * 1000;
 
 export interface CallbackAnswer {
-  text: string;
+  text?: string;
+  /** Окно вместо всплывающей подсказки. */
+  showAlert?: boolean;
+  /** Ссылка вида t.me/<bot>?start=…: Telegram откроет личный чат с ботом. */
+  url?: string;
 }
+
+/** Результат отправки своей суммы в личку. */
+type MyAmountResult =
+  | { kind: 'SENT' }
+  | { kind: 'CANNOT_MESSAGE' }
+  | { kind: 'ALREADY_PAID'; amount: number }
+  | { kind: 'IS_PAYER' | 'NOT_PARTICIPANT' | 'BILL_NOT_FOUND' };
 
 /**
  * Обработка апдейтов Telegram без привязки к grammY Context: на вход — объекты
@@ -31,6 +54,7 @@ export class TelegramUpdateHandler {
     private readonly groups: GroupsService,
     private readonly payments: BillPaymentsService,
     private readonly publisher: BillPublisherService,
+    private readonly bills: BillViewService,
     private readonly links: MiniAppLinkService,
     @Inject(TELEGRAM_API) private readonly api: Api | null,
   ) {
@@ -119,16 +143,96 @@ export class TelegramUpdateHandler {
     }
   }
 
-  /** Кнопка «To‘ladim». Возвращает текст уведомления; null — кнопка не наша. */
+  /** Кнопки «To‘ladim» и «Mening summam». Возвращает ответ на нажатие; null — кнопка не наша. */
   async onCallbackQuery(query: CallbackQuery): Promise<CallbackAnswer | null> {
+    const myAmountBillId = parseMyAmountCallbackData(query.data);
+    if (myAmountBillId) return this.onMyAmountButton(myAmountBillId, query.from.id);
+
     const billId = parsePaidCallbackData(query.data);
     if (!billId) return null;
 
     const result = await this.payments.confirmByTelegramUser(billId, query.from.id);
     if (result === 'CONFIRMED') {
       await this.publisher.refreshCaption(billId);
+      await this.publisher.notifyPaid(billId, { telegramId: query.from.id });
+    }
+    // Нажато в личном сообщении «Mening summam» — там кнопка своя: ⛔ → ✅.
+    if ((result === 'CONFIRMED' || result === 'ALREADY_PAID') && query.message?.chat.type === 'private') {
+      await this.markPrivatePaid(query.message, billId);
     }
     return { text: CONFIRM_MESSAGES[result] };
+  }
+
+  private async markPrivatePaid(message: NonNullable<CallbackQuery['message']>, billId: string): Promise<void> {
+    if (!this.api || !('reply_markup' in message) || !message.reply_markup) return;
+    const keyboard = message.reply_markup.inline_keyboard.map((row) =>
+      row.map((button) =>
+        'callback_data' in button && button.callback_data === paidCallbackData(billId)
+          ? { ...button, text: PAY_BUTTON_DONE }
+          : button,
+      ),
+    );
+    try {
+      await this.api.editMessageReplyMarkup(message.chat.id, message.message_id, { reply_markup: { inline_keyboard: keyboard } });
+    } catch (error) {
+      if (error instanceof GrammyError && error.description.includes('message is not modified')) return;
+      this.logger.warn(`Не удалось обновить кнопку в личке (чек ${billId}): ${String(error)}`);
+    }
+  }
+
+  /**
+   * /start в личке. С параметром my_<billId> (пришёл по кнопке «Mening summam»,
+   * когда бот ещё не мог писать человеку) — сразу присылает его сумму.
+   * Возвращает текст ответа, если сумму отправить не удалось или параметра нет.
+   */
+  async onPrivateStart(message: Message, payload: string | undefined): Promise<string> {
+    const greeting = 'Salom! Men tushlik cheklarini bo‘lishib hisoblayman. Meni ishxona guruhiga qo‘shing.';
+    const billId = parseMyAmountStartPayload(payload);
+    if (!billId || !message.from) return greeting;
+    const result = await this.sendMyAmount(billId, message.from.id);
+    return result.kind === 'SENT' ? '' : myAmountFailureText(result);
+  }
+
+  private async onMyAmountButton(billId: string, telegramUserId: number): Promise<CallbackAnswer> {
+    const result = await this.sendMyAmount(billId, telegramUserId);
+    if (result.kind === 'SENT') return { text: '📩 Summangiz botdan shaxsiy xabarda yuborildi' };
+    if (result.kind === 'CANNOT_MESSAGE') {
+      const url = await this.links.startLink(myAmountStartPayload(billId)).catch(() => null);
+      if (url) return { url };
+      return { text: 'Botga shaxsiy xabarda /start yozing, so‘ng tugmani qayta bosing', showAlert: true };
+    }
+    return { text: myAmountFailureText(result), showAlert: result.kind === 'ALREADY_PAID' };
+  }
+
+  /** Отправляет участнику в личку его долю по чеку с кнопками копирования. */
+  private async sendMyAmount(billId: string, telegramUserId: number): Promise<MyAmountResult> {
+    let view;
+    try {
+      view = await this.bills.getBillView(billId);
+    } catch (error) {
+      if (error instanceof NotFoundException) return { kind: 'BILL_NOT_FOUND' };
+      throw error;
+    }
+    const participant = view.participants.find((p) => p.telegramId === telegramUserId);
+    if (!participant) return { kind: 'NOT_PARTICIPANT' };
+    if (participant.isPayer) return { kind: 'IS_PAYER' };
+    if (participant.status === 'PAID') return { kind: 'ALREADY_PAID', amount: participant.amountDue };
+    if (!this.api) return { kind: 'CANNOT_MESSAGE' };
+
+    const message = buildMyAmountMessage(view, participant);
+    const keyboard = new InlineKeyboard().copyText(message.amountButton.text, message.amountButton.copy);
+    if (message.cardButton) keyboard.row().copyText(message.cardButton.text, message.cardButton.copy);
+    keyboard.row().text(PAY_BUTTON_PENDING, paidCallbackData(billId));
+    try {
+      await this.api.sendMessage(telegramUserId, message.text, { parse_mode: 'HTML', reply_markup: keyboard });
+      return { kind: 'SENT' };
+    } catch (error) {
+      // 403 — человек не открывал бота или заблокировал его; 400 chat not found — то же.
+      if (error instanceof GrammyError && (error.error_code === 403 || /chat not found/i.test(error.description))) {
+        return { kind: 'CANNOT_MESSAGE' };
+      }
+      throw error;
+    }
   }
 
   private async rememberMember(chat: TelegramChat, user: NonNullable<Message['from']>): Promise<void> {
@@ -144,6 +248,21 @@ export class TelegramUpdateHandler {
     if (!this.api) return false;
     const member = await this.api.getChatMember(chatId, userId);
     return member.status === 'creator' || member.status === 'administrator';
+  }
+}
+
+function myAmountFailureText(result: Exclude<MyAmountResult, { kind: 'SENT' }>): string {
+  switch (result.kind) {
+    case 'ALREADY_PAID':
+      return `Siz bu chek uchun ${formatMoney(result.amount)} so‘m to‘lovni allaqachon tasdiqlagansiz`;
+    case 'IS_PAYER':
+      return CONFIRM_MESSAGES.IS_PAYER;
+    case 'NOT_PARTICIPANT':
+      return CONFIRM_MESSAGES.NOT_PARTICIPANT;
+    case 'BILL_NOT_FOUND':
+      return CONFIRM_MESSAGES.BILL_NOT_FOUND;
+    case 'CANNOT_MESSAGE':
+      return 'Xabar yuborib bo‘lmadi, keyinroq urinib ko‘ring';
   }
 }
 

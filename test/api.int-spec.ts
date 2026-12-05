@@ -80,7 +80,7 @@ describe('HTTP API Mini App (PostgreSQL + фейковый Bot API)', () => {
     ).id;
   });
 
-  const call = (method: 'GET' | 'POST' | 'PUT', url: string, authorization?: string, payload?: object) =>
+  const call = (method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, authorization?: string, payload?: object) =>
     app.inject({ method, url, headers: authorization ? { authorization } : {}, payload });
 
   it('распознавание чека: фото → позиции для формы; только участникам и с лимитом', async () => {
@@ -210,7 +210,11 @@ describe('HTTP API Mini App (PostgreSQL + фейковый Bot API)', () => {
       ['Bek', false],
       ['Timur', true],
     ]);
-    expect(members.members[0]).toMatchObject({ isMe: true, card: { number: '8600123456789012', bank: 'Kapitalbank' } });
+    expect(members.members[0]).toMatchObject({
+      isMe: true,
+      card: { number: '8600123456789012', bank: 'Kapitalbank' },
+      cards: [{ number: '8600123456789012', holder: null, bank: 'Kapitalbank' }],
+    });
 
     const preview = await call('POST', `/api/groups/${groupId}/bills/preview`, auth(ALI), {
       serviceFeePercent: 10,
@@ -332,5 +336,45 @@ describe('HTTP API Mini App (PostgreSQL + фейковый Bot API)', () => {
     // Плательщик может снять ошибочную отметку.
     await call('PUT', `/api/bills/${billId}/payments/${bek}`, auth(ALI), { status: 'PENDING' });
     expect((await call('GET', '/api/debts', auth(BEK))).json().myDebts[0].status).toBe('PENDING');
+  });
+
+  it('«Mening kartalarim»: добавить, сделать основной, удалить; чужие карты недоступны', async () => {
+    const list = async (who: { id: number; first_name: string } = ALI) => (await call('GET', '/api/cards', auth(who))).json().cards as { id: string; number: string; isPrimary: boolean }[];
+    const brief = (cards: { number: string; isPrimary: boolean }[]) => cards.map((c) => `${c.number}${c.isPrimary ? '*' : ''}`);
+
+    expect(await list()).toEqual([]);
+    // Первая карта сама становится основной.
+    let response = await call('POST', '/api/cards', auth(ALI), { number: '8600 1234 5678 9012', bank: 'Kapitalbank' });
+    expect(response.statusCode).toBe(201);
+    response = await call('POST', '/api/cards', auth(ALI), { number: '9860123456789012' });
+    expect(brief(response.json().cards)).toEqual(['8600123456789012*', '9860123456789012']);
+
+    // Новая карта с makePrimary — основная и первая (и в списке участников группы); остальные — по свежести.
+    response = await call('POST', '/api/cards', auth(ALI), { number: '5614 6812 3456 7890', makePrimary: true });
+    expect(brief(response.json().cards)).toEqual(['5614681234567890*', '9860123456789012', '8600123456789012']);
+    const members = (await call('GET', `/api/groups/${groupId}/members`, auth(ALI, groupId))).json().members;
+    expect(members.find((m: { isMe: boolean }) => m.isMe).card.number).toBe('5614681234567890');
+
+    const cards = await list();
+    const kapital = cards.find((c) => c.number === '8600123456789012')!;
+    response = await call('PUT', `/api/cards/${kapital.id}/primary`, auth(ALI));
+    expect(response.statusCode).toBe(200);
+    expect(brief(response.json().cards)[0]).toBe('8600123456789012*');
+
+    // Удалили основную — основной стала последняя использованная из оставшихся.
+    response = await call('DELETE', `/api/cards/${kapital.id}`, auth(ALI));
+    expect(response.statusCode).toBe(200);
+    expect(response.json().cards.filter((c: { isPrimary: boolean }) => c.isPrimary)).toHaveLength(1);
+    expect(response.json().cards.map((c: { number: string }) => c.number)).not.toContain('8600123456789012');
+
+    // Чужую карту не видно и не тронуть.
+    const someId = (await list())[0].id;
+    expect(await list(BEK)).toEqual([]);
+    expect((await call('DELETE', `/api/cards/${someId}`, auth(BEK))).statusCode).toBe(404);
+    expect((await call('PUT', `/api/cards/${someId}/primary`, auth(BEK))).statusCode).toBe(404);
+
+    response = await call('POST', '/api/cards', auth(ALI), { number: '1234' });
+    expect(response.statusCode).toBe(400);
+    expect(response.json().message).toBe('Karta raqami 16 ta raqamdan iborat bo‘lishi kerak');
   });
 });

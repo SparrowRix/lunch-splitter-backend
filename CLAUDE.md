@@ -24,7 +24,7 @@ pnpm install
 pnpm prisma:deploy       # применить миграции
 pnpm typecheck
 pnpm test                # unit-тесты (src/**/*.spec.ts), без БД
-pnpm test:int            # интеграционные (test/*.int-spec.ts): нужна БД; Telegram и Claude — фейковые
+pnpm test:int            # интеграционные (test/*.int-spec.ts): своя база lunch_splitter_test; Telegram и Claude — фейковые
 pnpm start:dev           # API + бот (long polling) на :3000
 pnpm dev:seed            # демо-группа + ссылки «войти как участник» для браузера без Telegram
 pnpm demo:render x.png   # как выглядит таблица чека
@@ -59,6 +59,21 @@ pnpm demo:render x.png   # как выглядит таблица чека
 - Telegram id — `BigInt`. Схема шире ТЗ: `groups` + `group_members`
   (`isGroupMember=false` — гость, добавленный вручную), гости и внешний плательщик —
   пользователи без `telegramId`. Данные плательщика и карта копируются в `bills`.
+- Карт у человека может быть несколько (`user_cards`, уникальны по `userId+number`),
+  одна из них — основная (`isPrimary`, единственность держит `CardsService`).
+  Порядок везде `CARD_ORDER`: основная, затем по `lastUsedAt`. При создании чека карта
+  добавляется или поднимается; первая карта человека становится основной. Без карты в
+  запросе берётся основная. Свои карты — `/api/cards` (GET, POST, PUT `:id/primary`,
+  DELETE `:id`; удалили основную — основной становится последняя использованная).
+- Под таблицей в группе: «To‘ladim», «📱 Ilova», «📋 Mening summam», копирование карты
+  (`copy_text`, без пробелов). Кнопки в группе общие для всех, поэтому свою сумму
+  человек получает **в личку** (`my:<billId>`); если бот ему ещё не писал (403),
+  ответ на нажатие открывает `t.me/<bot>?start=my_<billId>`, и `/start` присылает сумму.
+- Подпись в группе — строка на каждого должника: ⛔ ещё должен, ✅ перевёл (при
+  переполнении оплатившие сводятся в «✅ To‘lagan: N kishi»). В личке кнопка «⛔ To‘ladim»
+  после нажатия становится «✅ To‘langan» (editMessageReplyMarkup).
+- После To‘ladim (группа, личка или Mini App) бот шлёт нажавшему квитанцию в личку
+  (`notifyPaid`): Kimga / Nima uchun / Qancha; 403 молча пропускается.
 - Плательщику создаётся строка `bill_payments` сразу в статусе `PAID`.
 - To‘ladim — условный `updateMany` PENDING→PAID: повтор и гонка подтверждают один раз.
 - Создание чека идемпотентно по `clientRequestId` (uuid от Mini App).
@@ -88,6 +103,15 @@ pnpm demo:render x.png   # как выглядит таблица чека
   не `setNotFoundHandler`.
 - Фото в base64 не влезают в лимит Fastify 1 МБ — `bodyLimit` 8 МБ в `http-adapter.ts`;
   в тестах использовать `createHttpAdapter()`.
+- **Не запускать Nest через tsx/esbuild**: они не пишут `emitDecoratorMetadata`, и
+  DI падает (`Cannot read properties of undefined` в конструкторе). `start:dev` и
+  скрипты в `scripts/` идут через `node -r ./scripts/ts-register.cjs` —
+  хук на `typescript.transpileModule` (без проверки типов: она в `pnpm typecheck`).
+- **Интеграционные тесты делают TRUNCATE всех таблиц** — поэтому у них своя база
+  (`TEST_DATABASE_URL`, по умолчанию `<DATABASE_URL>_test`; `test/prepare-test-db.cjs`
+  создаёт её и применяет миграции). `test/int-env.cjs` подменяет `DATABASE_URL`,
+  ставит фейковый `BOT_TOKEN` и `BOT_POLLING=false`: иначе тестовый бот с рабочим
+  токеном перехватывал `getUpdates`, и живой бот падал с 409 Conflict.
 - `@napi-rs/canvas` держит нативный хендл — в `jest.int.config.js` стоит `forceExit`.
 - `TelegramUpdateHandler` кэширует участников в памяти — в тестах модуль
   пересобирается перед каждым тестом.

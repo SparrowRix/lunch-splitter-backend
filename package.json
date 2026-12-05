@@ -6,16 +6,16 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "start": "node dist/main.js",
-    "start:dev": "tsx watch src/main.ts",
+    "start:dev": "node --watch --enable-source-maps -r ./scripts/ts-register.cjs src/main.ts",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
     "prisma:deploy": "prisma migrate deploy",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "jest",
-    "test:int": "jest --config jest.int.config.js --runInBand",
-    "demo:publish": "tsx scripts/publish-demo-bill.ts",
-    "demo:render": "tsx scripts/render-sample.ts",
-    "dev:seed": "tsx scripts/dev-seed.ts"
+    "test:int": "node test/prepare-test-db.cjs && jest --config jest.int.config.js --runInBand",
+    "demo:publish": "node --enable-source-maps -r ./scripts/ts-register.cjs scripts/publish-demo-bill.ts",
+    "demo:render": "node --enable-source-maps -r ./scripts/ts-register.cjs scripts/render-sample.ts",
+    "dev:seed": "node --enable-source-maps -r ./scripts/ts-register.cjs scripts/dev-seed.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.12.0",
@@ -44,7 +44,6 @@
     "jest": "30.2.0",
     "prisma": "7.10.1",
     "ts-jest": "29.4.4",
-    "tsx": "4.20.6",
     "typescript": "5.9.3"
   },
   "pnpm": {

@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { BillPaymentStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma';
+import { CARD_ORDER, rememberUsedCard } from './cards.service';
 import { normalizeCardNumber, splitBill, SplitResult, SplitValidationError } from './domain';
 import { CardInput, CreateBillInput } from './dto';
 
@@ -89,20 +90,18 @@ export class BillsService {
           : 'guestKey' in input.payer
             ? userIdByParticipant[input.payer.guestKey]
             : await this.createGuest(tx, group.id, input.payer.fullName);
-      const payer = await tx.user.findUniqueOrThrow({ where: { id: payerId } });
-      const card = this.resolveCard(input.payerCard, payer);
-      if (input.payerCard && input.saveCardAsDefault !== false) {
-        await tx.user.update({
-          where: { id: payerId },
-          data: {
-            defaultCardNumber: card.number,
-            defaultCardHolder: card.holder ?? null,
-            defaultCardBank: card.bank ?? null,
-          },
-        });
+      const payer = await tx.user.findUniqueOrThrow({
+        where: { id: payerId },
+        // Без карты в запросе — основная карта плательщика (или последняя использованная).
+        include: { cards: { orderBy: CARD_ORDER, take: 1 } },
+      });
+      const card = this.resolveCard(input.payerCard, payer.cards[0]);
+      const now = new Date();
+      if (input.saveCardAsDefault !== false) {
+        // Карта попадает в список карт плательщика (или поднимается в нём наверх).
+        await rememberUsedCard(tx, payerId, card, input.payerCard !== undefined, now);
       }
 
-      const now = new Date();
       const bill = await tx.bill.create({
         data: {
           groupId: group.id,
@@ -223,7 +222,7 @@ export class BillsService {
 
   private resolveCard(
     input: CardInput | undefined,
-    payer: { defaultCardNumber: string | null; defaultCardHolder: string | null; defaultCardBank: string | null },
+    lastCard: { number: string; holder: string | null; bank: string | null } | undefined,
   ): { number: string; holder?: string; bank?: string } {
     if (input) {
       try {
@@ -237,13 +236,9 @@ export class BillsService {
         throw error;
       }
     }
-    if (!payer.defaultCardNumber) {
+    if (!lastCard) {
       throw new BadRequestException('Укажите номер карты плательщика');
     }
-    return {
-      number: payer.defaultCardNumber,
-      holder: payer.defaultCardHolder ?? undefined,
-      bank: payer.defaultCardBank ?? undefined,
-    };
+    return { number: lastCard.number, holder: lastCard.holder ?? undefined, bank: lastCard.bank ?? undefined };
   }
 }

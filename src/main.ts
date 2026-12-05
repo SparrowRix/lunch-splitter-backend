@@ -30,7 +30,7 @@ function enableCors(app: NestFastifyApplication): void {
   if (origins.length === 0) return;
   app.enableCors({
     origin: origins,
-    methods: ['GET', 'POST', 'PUT'],
+    methods: ['GET', 'POST', 'PUT', 'DELETE'],
     allowedHeaders: ['Authorization', 'Content-Type'],
     maxAge: 86_400,
   });

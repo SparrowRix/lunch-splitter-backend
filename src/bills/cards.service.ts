@@ -1,0 +1,135 @@
+import { BadRequestException, Injectable } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import { PrismaService } from '../prisma';
+import { normalizeCardNumber } from './domain/card-number';
+import { SplitValidationError } from './domain/split-validation.error';
+
+/** Порядок карт везде: основная, затем последние использованные. */
+export const CARD_ORDER: Prisma.UserCardOrderByWithRelationInput[] = [{ isPrimary: 'desc' }, { lastUsedAt: 'desc' }];
+
+/** Больше карт одному человеку не храним. */
+export const MAX_CARDS_PER_USER = 10;
+
+export interface SavedCard {
+  id: string;
+  number: string;
+  holder: string | null;
+  bank: string | null;
+  isPrimary: boolean;
+}
+
+export interface NewCardInput {
+  number: string;
+  holder?: string;
+  bank?: string;
+  makePrimary?: boolean;
+}
+
+type Db = PrismaService | Prisma.TransactionClient;
+
+/**
+ * Карта, с которой только что создан чек: добавляется в список или поднимается в нём
+ * (lastUsedAt). Если основной карты у человека ещё нет, эта становится основной.
+ * Вызывается внутри транзакции создания чека.
+ */
+export async function rememberUsedCard(
+  db: Db,
+  userId: string,
+  card: { number: string; holder?: string; bank?: string },
+  updateDetails: boolean,
+  now: Date,
+): Promise<void> {
+  const hasPrimary = (await db.userCard.count({ where: { userId, isPrimary: true } })) > 0;
+  await db.userCard.upsert({
+    where: { userId_number: { userId, number: card.number } },
+    create: {
+      userId,
+      number: card.number,
+      holder: card.holder ?? null,
+      bank: card.bank ?? null,
+      isPrimary: !hasPrimary,
+      lastUsedAt: now,
+    },
+    update: {
+      lastUsedAt: now,
+      ...(updateDetails ? { holder: card.holder ?? null, bank: card.bank ?? null } : {}),
+      ...(hasPrimary ? {} : { isPrimary: true }),
+    },
+  });
+}
+
+/** Раздел Mini App «Mening kartalarim»: свои карты — добавить, удалить, сделать основной. */
+@Injectable()
+export class CardsService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  async list(userId: string): Promise<SavedCard[]> {
+    const cards = await this.prisma.userCard.findMany({ where: { userId }, orderBy: CARD_ORDER });
+    return cards.map(toSavedCard);
+  }
+
+  /** Добавляет карту (или обновляет уже сохранённую с тем же номером). */
+  async add(userId: string, input: NewCardInput): Promise<SavedCard[]> {
+    let number: string;
+    try {
+      number = normalizeCardNumber(input.number);
+    } catch (error) {
+      if (error instanceof SplitValidationError) throw new BadRequestException('Karta raqami 16 ta raqamdan iborat bo‘lishi kerak');
+      throw error;
+    }
+    await this.prisma.$transaction(async (tx) => {
+      const existing = await tx.userCard.findMany({ where: { userId }, select: { number: true, isPrimary: true } });
+      const isNew = !existing.some((c) => c.number === number);
+      if (isNew && existing.length >= MAX_CARDS_PER_USER) {
+        throw new BadRequestException(`Ko‘pi bilan ${MAX_CARDS_PER_USER} ta karta saqlash mumkin`);
+      }
+      const makePrimary = input.makePrimary === true || !existing.some((c) => c.isPrimary);
+      if (makePrimary) await tx.userCard.updateMany({ where: { userId, isPrimary: true }, data: { isPrimary: false } });
+      const details = { holder: input.holder?.trim() || null, bank: input.bank?.trim() || null };
+      await tx.userCard.upsert({
+        where: { userId_number: { userId, number } },
+        create: { userId, number, ...details, isPrimary: makePrimary },
+        update: { ...details, ...(makePrimary ? { isPrimary: true } : {}) },
+      });
+    });
+    return this.list(userId);
+  }
+
+  /** Делает карту основной; false — такой карты у человека нет. */
+  async setPrimary(userId: string, cardId: string): Promise<boolean> {
+    return this.prisma.$transaction(async (tx) => {
+      const card = await tx.userCard.findFirst({ where: { id: cardId, userId } });
+      if (!card) return false;
+      await tx.userCard.updateMany({ where: { userId, isPrimary: true }, data: { isPrimary: false } });
+      await tx.userCard.update({ where: { id: cardId }, data: { isPrimary: true } });
+      return true;
+    });
+  }
+
+  /**
+   * Удаляет карту из списка (в старых чеках номер остаётся — он там скопирован).
+   * Если удалена основная, основной становится последняя использованная.
+   */
+  async remove(userId: string, cardId: string): Promise<boolean> {
+    return this.prisma.$transaction(async (tx) => {
+      const card = await tx.userCard.findFirst({ where: { id: cardId, userId } });
+      if (!card) return false;
+      await tx.userCard.delete({ where: { id: cardId } });
+      if (card.isPrimary) {
+        const next = await tx.userCard.findFirst({ where: { userId }, orderBy: { lastUsedAt: 'desc' } });
+        if (next) await tx.userCard.update({ where: { id: next.id }, data: { isPrimary: true } });
+      }
+      return true;
+    });
+  }
+}
+
+export function toSavedCard(card: {
+  id: string;
+  number: string;
+  holder: string | null;
+  bank: string | null;
+  isPrimary: boolean;
+}): SavedCard {
+  return { id: card.id, number: card.number, holder: card.holder, bank: card.bank, isPrimary: card.isPrimary };
+}

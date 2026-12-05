@@ -44,16 +44,27 @@ async function main(): Promise<void> {
       const fullName = [p.first_name, p.last_name].filter(Boolean).join(' ');
       const user = await prisma.user.upsert({
         where: { telegramId: BigInt(p.telegramId) },
-        create: { telegramId: BigInt(p.telegramId), fullName, defaultCardNumber: p.card, defaultCardBank: p.bank },
-        update: { fullName, defaultCardNumber: p.card ?? null, defaultCardBank: p.bank ?? null },
+        create: { telegramId: BigInt(p.telegramId), fullName },
+        update: { fullName },
       });
+      if (p.card) {
+        await prisma.userCard.upsert({
+          where: { userId_number: { userId: user.id, number: p.card } },
+          create: { userId: user.id, number: p.card, bank: p.bank ?? null },
+          update: { bank: p.bank ?? null, lastUsedAt: new Date() },
+        });
+      }
       await prisma.groupMember.create({ data: { groupId: group.id, userId: user.id } });
-      users.push(user);
+      users.push({ ...user, cardNumber: p.card ?? null, cardBank: p.bank ?? null });
     }
     const [ali, bek, dilnoza] = users;
-    const guest = await prisma.user.create({
-      data: { fullName: 'Timur', memberships: { create: { groupId: group.id, isGroupMember: false } } },
-    });
+    const guest = {
+      ...(await prisma.user.create({
+        data: { fullName: 'Timur', memberships: { create: { groupId: group.id, isGroupMember: false } } },
+      })),
+      cardNumber: null,
+      cardBank: null,
+    };
 
     // Вчера платил Бекзод: Алишер и Дильноза ему должны, Дильноза уже вернула.
     await bill(prisma, group.id, bek, daysAgo(1), [
@@ -92,7 +103,7 @@ async function main(): Promise<void> {
   }
 }
 
-type Person = { id: string; fullName: string; defaultCardNumber: string | null; defaultCardBank: string | null };
+type Person = { id: string; fullName: string; cardNumber: string | null; cardBank: string | null };
 
 async function bill(
   prisma: PrismaClient,
@@ -114,8 +125,8 @@ async function bill(
       threadId: 1,
       payerId: payer.id,
       payerName: payer.fullName,
-      payerCardNumber: payer.defaultCardNumber,
-      payerCardBank: payer.defaultCardBank,
+      payerCardNumber: payer.cardNumber,
+      payerCardBank: payer.cardBank,
       subtotal: split.subtotal,
       serviceFeePercent: 15,
       serviceFeeAmount: split.serviceFeeAmount,

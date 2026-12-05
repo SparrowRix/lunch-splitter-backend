@@ -1,5 +1,6 @@
 import { ConfigModule } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
+import { GrammyError } from 'grammy';
 import type { ChatMemberUpdated, Message, User } from 'grammy/types';
 import { BillsService } from '../src/bills';
 import { PrismaModule, PrismaService } from '../src/prisma';
@@ -33,6 +34,8 @@ describe('Telegram-бот (PostgreSQL + фейковый Bot API)', () => {
     editMessageCaption: jest.fn(),
     getChatAdministrators: jest.fn(),
     getChatMember: jest.fn(),
+    sendMessage: jest.fn(),
+    editMessageReplyMarkup: jest.fn(),
   };
 
   // Модуль собирается заново для каждого теста: обработчик кеширует недавно
@@ -164,9 +167,13 @@ describe('Telegram-бот (PostgreSQL + фейковый Bot API)', () => {
     expect(photo.filename).toBe('tushlik.png');
     expect(options.message_thread_id).toBe(11);
     expect(options.parse_mode).toBe('HTML');
-    expect(options.caption).toContain('⏳ Kutilmoqda: Bek — 48 300, Dilya — 55 200');
+    expect(options.caption).toContain('⛔ Bek — 48 300\n⛔ Dilya — 55 200');
+    expect(options.caption).toContain('To‘ladi: 0/2.');
+    // Своя сумма — в личку по «Mening summam»; карта копируется без пробелов.
     expect(options.reply_markup.inline_keyboard).toEqual([
       [{ text: 'To‘ladim', callback_data: `paid:${billId}` }],
+      [{ text: '📋 Mening summam', callback_data: `my:${billId}` }],
+      [{ text: '💳 8600 1234 5678 9012', copy_text: { text: '8600123456789012' } }],
     ]);
     expect((await prisma.bill.findUniqueOrThrow({ where: { id: billId } })).summaryMessageId).toBe(555);
   });
@@ -185,7 +192,16 @@ describe('Telegram-бот (PostgreSQL + фейковый Bot API)', () => {
     expect(api.editMessageCaption).toHaveBeenCalledTimes(1);
     const [chatId, msgId, edit] = api.editMessageCaption.mock.calls[0];
     expect([chatId, msgId]).toEqual([CHAT.id, 555]);
-    expect(edit.caption).toContain('✅ To‘ladi (1/2): Bek');
+    expect(edit.caption).toContain('✅ Bek — 48 300\n⛔ Dilya — 55 200');
+    expect(edit.caption).toContain('To‘ladi: 1/2.');
+    // Нажавшему — квитанция в личку: кому, за что, сколько.
+    expect(api.sendMessage).toHaveBeenCalledTimes(1);
+    const [receiptChat, receipt] = api.sendMessage.mock.calls[0];
+    expect(receiptChat).toBe(BEK.id);
+    expect(receipt).toContain('Kimga: <b>Ali Valiyev</b> (8600 1234 5678 9012)');
+    expect(receipt).toContain('Nima uchun: tushlik');
+    expect(receipt).toContain('Лагман');
+    expect(receipt).toContain('Qancha: <b>48 300 so‘m</b>');
     expect(edit.reply_markup.inline_keyboard[0][0].text).toBe('To‘ladim');
 
     expect(await press(BEK)).toEqual({ text: 'Siz ushbu chek uchun to‘lovni allaqachon tasdiqlagansiz' });
@@ -194,7 +210,59 @@ describe('Telegram-бот (PostgreSQL + фейковый Bot API)', () => {
     expect(api.editMessageCaption).toHaveBeenCalledTimes(1);
 
     await press(DILYA);
-    expect(api.editMessageCaption.mock.calls[1][2].caption).toContain('🎉 Hamma to‘ladi!');
+    const allPaid = api.editMessageCaption.mock.calls[1][2];
+    expect(allPaid.caption).toContain('🎉 Hamma to‘ladi!');
+    // Должников нет — «Mening summam» больше не нужна, карта остаётся.
+    expect(allPaid.reply_markup.inline_keyboard.flat().map((b: { text: string }) => b.text)).toEqual([
+      'To‘ladim',
+      '💳 8600 1234 5678 9012',
+    ]);
+  });
+
+  it('«Mening summam» шлёт в личку только свою сумму; кто не открывал бота — ссылка на /start', async () => {
+    const billId = await publishedBill();
+    const press = (from: User) => handler.onCallbackQuery({ id: 'q', from, chat_instance: 'c', data: `my:${billId}` });
+    api.sendMessage.mockResolvedValue({ message_id: 1 });
+
+    expect(await press(BEK)).toEqual({ text: '📩 Summangiz botdan shaxsiy xabarda yuborildi' });
+    const [chatId, text, options] = api.sendMessage.mock.calls[0];
+    expect(chatId).toBe(BEK.id);
+    expect(text).toContain('Sizning ulushingiz: <b>48 300 so‘m</b>');
+    expect(text).not.toContain('55 200');
+    expect(options.reply_markup.inline_keyboard).toEqual([
+      [{ text: '📋 48 300 so‘m', copy_text: { text: '48300' } }],
+      [{ text: '💳 8600 1234 5678 9012', copy_text: { text: '8600123456789012' } }],
+      [{ text: '⛔ To‘ladim', callback_data: `paid:${billId}` }],
+    ]);
+
+    // Бот не может написать первым → Telegram откроет чат с ботом, а /start пришлёт сумму.
+    api.sendMessage.mockRejectedValueOnce(
+      new GrammyError('403', { ok: false, error_code: 403, description: "Forbidden: bot can't initiate conversation with a user" }, 'sendMessage', {}),
+    );
+    expect(await press(DILYA)).toEqual({ url: `https://t.me/lunch_test_bot?start=my_${billId}` });
+    const start = (from: User, payload?: string) =>
+      handler.onPrivateStart({ message_id: 1, date: 0, chat: { id: from.id, type: 'private', first_name: from.first_name }, from } as Message, payload);
+    expect(await start(DILYA, `my_${billId}`)).toBe('');
+    expect(api.sendMessage).toHaveBeenLastCalledWith(DILYA.id, expect.stringContaining('55 200'), expect.anything());
+    expect(await start(DILYA)).toContain('Salom!');
+
+    expect(await press(ALI)).toEqual({ text: 'Bu chekni o‘zingiz to‘lagansiz — sizdan qarz yo‘q', showAlert: false });
+    expect(await press(tgUser(1, 'Begona'))).toEqual({ text: 'Siz bu tushlik ishtirokchilari ro‘yxatida yo‘qsiz', showAlert: false });
+    // «⛔ To‘ladim» в личном сообщении: оплата отмечена, кнопка там стала «✅ To‘langan».
+    const dm = {
+      message_id: 77,
+      date: 0,
+      chat: { id: BEK.id, type: 'private', first_name: 'Bek' },
+      reply_markup: { inline_keyboard: options.reply_markup.inline_keyboard },
+    } as unknown as Message;
+    await handler.onCallbackQuery({ id: 'q', from: BEK, chat_instance: 'c', data: `paid:${billId}`, message: dm });
+    const [dmChat, dmId, markup] = api.editMessageReplyMarkup.mock.calls[0];
+    expect([dmChat, dmId]).toEqual([BEK.id, 77]);
+    expect(markup.reply_markup.inline_keyboard.at(-1)).toEqual([{ text: '✅ To‘langan', callback_data: `paid:${billId}` }]);
+    expect(await press(BEK)).toEqual({
+      text: 'Siz bu chek uchun 48 300 so‘m to‘lovni allaqachon tasdiqlagansiz',
+      showAlert: true,
+    });
   });
 
   it('одновременные нажатия подтверждают оплату один раз', async () => {
@@ -202,7 +270,7 @@ describe('Telegram-бот (PostgreSQL + фейковый Bot API)', () => {
     const results = await Promise.all(
       Array.from({ length: 5 }, () => handler.onCallbackQuery({ id: 'q', from: BEK, chat_instance: 'c', data: `paid:${billId}` })),
     );
-    expect(results.filter((r) => r?.text.startsWith('✅'))).toHaveLength(1);
+    expect(results.filter((r) => r?.text?.startsWith('✅'))).toHaveLength(1);
   });
 
   it('чужие callback-кнопки игнорирует; без темы «Obeti» публиковать некуда', async () => {

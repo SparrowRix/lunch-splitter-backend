@@ -96,12 +96,38 @@ describe('BillsService (PostgreSQL)', () => {
     });
     expect(guestMembership.isGroupMember).toBe(false);
 
-    // Карта сохранена плательщику по умолчанию.
-    expect(await prisma.user.findUniqueOrThrow({ where: { id: ali.id } })).toMatchObject({
-      defaultCardNumber: '8600123456789012',
-      defaultCardHolder: 'ALI V',
-      defaultCardBank: 'Kapitalbank',
+    // Карта сохранена в списке карт плательщика.
+    expect(await prisma.userCard.findMany({ where: { userId: ali.id } })).toEqual([
+      expect.objectContaining({ number: '8600123456789012', holder: 'ALI V', bank: 'Kapitalbank' }),
+    ]);
+  });
+
+  it('у плательщика несколько карт: новая добавляется, повторная поднимается наверх', async () => {
+    const { group, ali, bek } = await seedGroup();
+    const create = (number: string) =>
+      bills.createBill({
+        groupId: group.id,
+        payer: { userId: ali.id },
+        payerCard: { number },
+        serviceFeePercent: 0,
+        items: [{ name: 'Чай', totalPrice: 5_000, shares: [{ participant: bek.id }] }],
+      });
+    await create('8600123456789012');
+    await create('9860 1234 5678 9012');
+    await create('8600123456789012');
+
+    const cards = await prisma.userCard.findMany({ where: { userId: ali.id }, orderBy: { lastUsedAt: 'desc' } });
+    expect(cards.map((c) => c.number)).toEqual(['8600123456789012', '9860123456789012']);
+
+    // Первая карта стала основной; без карты в запросе берётся основная.
+    expect(cards.find((c) => c.isPrimary)?.number).toBe('8600123456789012');
+    const last = await bills.createBill({
+      groupId: group.id,
+      payer: { userId: ali.id },
+      serviceFeePercent: 0,
+      items: [{ name: 'Чай', totalPrice: 5_000, shares: [{ participant: bek.id }] }],
     });
+    expect((await prisma.bill.findUniqueOrThrow({ where: { id: last.billId } })).payerCardNumber).toBe('8600123456789012');
   });
 
   it('внешний плательщик становится гостем группы; во второй раз его карта берётся из сохранённой', async () => {
