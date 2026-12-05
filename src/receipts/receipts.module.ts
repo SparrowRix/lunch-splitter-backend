@@ -40,13 +40,16 @@ export function chooseReader(config: ConfigService, claude: Anthropic | null): R
   const claudeReader = claude
     ? new ClaudeReceiptReader(claude, config.get<string>('RECEIPT_MODEL') || 'claude-opus-5-5')
     : null;
-  // Запасная модель — когда у основной кончился дневной лимит бесплатного тарифа.
+  // Основная — Flash Lite: на бесплатном тарифе отвечает за 3–6 с и даёт ~500
+  // запросов в сутки. Flash — запасная: если Lite недоступна или долго молчит.
   // GEMINI_FALLBACK_MODEL= (пусто) отключает запасную.
   const geminiModels = [
-    config.get<string>('GEMINI_MODEL') || 'gemini-3.5-flash',
-    config.get<string>('GEMINI_FALLBACK_MODEL') ?? 'gemini-3.5-flash-lite',
+    config.get<string>('GEMINI_MODEL') || 'gemini-3.5-flash-lite',
+    config.get<string>('GEMINI_FALLBACK_MODEL') ?? 'gemini-3.5-flash',
   ];
-  const geminiReader = geminiKey ? new GeminiReceiptReader(geminiKey, geminiModels) : null;
+  const geminiReader = geminiKey
+    ? new GeminiReceiptReader(geminiKey, geminiModels, { thinkingLevel: config.get<string>('GEMINI_THINKING_LEVEL') })
+    : null;
 
   let reader: ReceiptReader | null;
   if (provider === 'anthropic' || provider === 'claude') reader = claudeReader;

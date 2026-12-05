@@ -17,7 +17,7 @@ export class ReceiptRecognitionError extends Error {
  * общие, в ReceiptRecognitionService. Ошибки — только ReceiptRecognitionError.
  */
 export interface ReceiptReader {
-  /** Для логов: «Claude claude-opus-5-5», «Gemini gemini-3.5-flash». */
+  /** Для логов: «Claude claude-opus-5-5», «Gemini gemini-3.5-flash-lite → gemini-3.5-flash». */
   readonly label: string;
   read(image: Buffer, mediaType: ReceiptImageType): Promise<string>;
 }

@@ -47,6 +47,21 @@ interface GeminiError {
   error?: { code?: number; message?: string; status?: string; details?: { reason?: string }[] };
 }
 
+/** Уровень «размышлений» Gemini 3 перед ответом: minimal | low | medium | high. */
+export const DEFAULT_THINKING_LEVEL = 'low';
+
+/** Через сколько молчания основной модели параллельно спрашивать запасную. */
+export const HEDGE_AFTER_MS = 6_000;
+
+export interface GeminiReaderOptions {
+  /** Пустая строка — не задавать, решает модель. */
+  thinkingLevel?: string;
+  hedgeAfterMs?: number;
+  fetchFn?: typeof fetch;
+}
+
+type Attempt = { index: number; text: string; failure?: undefined } | { index: number; text?: undefined; failure: ModelFailure };
+
 /** Ошибка одной модели и можно ли попробовать следующую (запасную). */
 interface ModelFailure {
   error: ReceiptRecognitionError;
@@ -65,14 +80,20 @@ interface ModelFailure {
 export class GeminiReceiptReader implements ReceiptReader {
   private readonly logger = new Logger(GeminiReceiptReader.name);
   private readonly models: string[];
+  private readonly thinkingLevel: string;
+  private readonly fetchFn: typeof fetch;
+  private readonly hedgeAfterMs: number;
 
   constructor(
     private readonly apiKey: string,
     models: string | string[],
-    private readonly fetchFn: typeof fetch = fetch,
+    options: GeminiReaderOptions = {},
   ) {
     this.models = [...new Set((Array.isArray(models) ? models : [models]).filter(Boolean))];
     if (this.models.length === 0) throw new Error('GeminiReceiptReader: не задана модель');
+    this.thinkingLevel = options.thinkingLevel ?? DEFAULT_THINKING_LEVEL;
+    this.fetchFn = options.fetchFn ?? fetch;
+    this.hedgeAfterMs = options.hedgeAfterMs ?? HEDGE_AFTER_MS;
   }
 
   get label(): string {
@@ -92,21 +113,65 @@ export class GeminiReceiptReader implements ReceiptReader {
         responseMimeType: 'application/json',
         responseSchema: GEMINI_RECEIPT_SCHEMA,
         maxOutputTokens: 16_000,
+        // По умолчанию Gemini 3 долго «размышляет» перед ответом: на чеке ~6 из
+        // 8 секунд. Переписать цифры с фото — несложно, low даёт тот же результат
+        // за ~2 с. Пусто (GEMINI_THINKING_LEVEL=) — как решит модель.
+        ...(this.thinkingLevel ? { thinkingConfig: { thinkingLevel: this.thinkingLevel } } : {}),
       },
     });
 
+    // Бесплатный тариф иногда держит запрос в очереди десятки секунд (тот же чек
+    // читался то за 2 с, то за 45 с). Если модель долго молчит, параллельно
+    // отправляем чек следующей и берём ответ, пришедший первым; лишний запрос отменяем.
+    const abort = new AbortController();
+    const pending = new Map<number, Promise<Attempt>>();
+    let next = 0;
+    const launch = (reason: string | null) => {
+      const index = next++;
+      const model = this.models[index];
+      if (reason) this.logger.warn(`Gemini ${this.models[index - 1]} ${reason} — пробуем ${model}`);
+      pending.set(index, this.attempt(index, model, body, abort.signal));
+    };
+
+    launch(null);
     let failure: ModelFailure | null = null;
-    for (const [index, model] of this.models.entries()) {
-      if (index > 0) this.logger.warn(`Gemini ${this.models[index - 1]} недоступна — пробуем запасную ${model}`);
-      const result = await this.post(model, body);
-      if (result instanceof Response) return this.parse(model, (await result.json()) as GeminiResponse);
-      failure = result;
-      if (!result.tryNext) break;
+    try {
+      while (pending.size > 0) {
+        const hedge = next < this.models.length ? sleep(this.hedgeAfterMs) : null;
+        const outcome = await Promise.race(hedge ? [...pending.values(), hedge.done] : pending.values());
+        hedge?.cancel();
+        if (outcome === null) {
+          launch(`не ответила за ${this.hedgeAfterMs / 1000} с`);
+          continue;
+        }
+        pending.delete(outcome.index);
+        if (outcome.text !== undefined) return outcome.text;
+        failure = outcome.failure;
+        // Ошибка, которую другая модель не исправит (плохое фото, ключ) — сразу ответ.
+        if (!outcome.failure.tryNext) break;
+        if (pending.size === 0 && next < this.models.length) launch('недоступна');
+      }
+    } finally {
+      abort.abort();
     }
     throw failure!.error;
   }
 
-  private parse(model: string, data: GeminiResponse): string {
+  /** Один запрос к модели целиком: ответ — текст, ошибка — причина (без исключений). */
+  private async attempt(index: number, model: string, body: string, signal: AbortSignal): Promise<Attempt> {
+    const started = Date.now();
+    try {
+      const result = await this.post(model, body, signal);
+      if (!(result instanceof Response)) return { index, failure: result };
+      return { index, text: this.parse(model, (await result.json()) as GeminiResponse, started) };
+    } catch (error) {
+      if (error instanceof ReceiptRecognitionError) return { index, failure: { error, tryNext: false } };
+      this.logger.error(`Gemini ${model}: ${String(error)}`);
+      return { index, failure: { error: READER_ERRORS.down(), tryNext: true } };
+    }
+  }
+
+  private parse(model: string, data: GeminiResponse, started: number): string {
     if (data.promptFeedback?.blockReason) {
       this.logger.warn(`Gemini заблокировал запрос: ${data.promptFeedback.blockReason}`);
       throw READER_ERRORS.refused();
@@ -126,14 +191,14 @@ export class GeminiReceiptReader implements ReceiptReader {
       .join('');
     const usage = data.usageMetadata;
     this.logger.log(
-      `Ответ ${data.modelVersion ?? model}: токены ${usage?.promptTokenCount}/${usage?.candidatesTokenCount}` +
+      `Ответ ${data.modelVersion ?? model} за ${((Date.now() - started) / 1000).toFixed(1)} с: токены ${usage?.promptTokenCount}/${usage?.candidatesTokenCount}` +
         (usage?.thoughtsTokenCount ? ` (+${usage.thoughtsTokenCount} на размышления)` : ''),
     );
     return text;
   }
 
   /** POST с повтором при 5xx и сетевых ошибках. Ответ 200 — Response, иначе — причина. */
-  private async post(model: string, body: string): Promise<Response | ModelFailure> {
+  private async post(model: string, body: string, cancel: AbortSignal): Promise<Response | ModelFailure> {
     const url = `${API_BASE}/${encodeURIComponent(model)}:generateContent`;
     for (let attempt = 1; ; attempt++) {
       let response: Response;
@@ -142,9 +207,11 @@ export class GeminiReceiptReader implements ReceiptReader {
           method: 'POST',
           headers: { 'content-type': 'application/json', 'x-goog-api-key': this.apiKey },
           body,
-          signal: AbortSignal.timeout(TIMEOUT_MS),
+          signal: AbortSignal.any([cancel, AbortSignal.timeout(TIMEOUT_MS)]),
         });
       } catch (error) {
+        // Отменён, потому что другая модель уже ответила.
+        if (cancel.aborted) return { error: READER_ERRORS.down(), tryNext: false };
         if (attempt < ATTEMPTS) continue;
         // Сеть не работает — запасная модель на том же адресе не поможет.
         this.logger.error(`Gemini API недоступен: ${String(error)}`);
@@ -195,4 +262,13 @@ export class GeminiReceiptReader implements ReceiptReader {
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Таймер, который можно отменить: не держит процесс и не срабатывает впустую. */
+function sleep(ms: number): { done: Promise<null>; cancel: () => void } {
+  let timer: NodeJS.Timeout | undefined;
+  const done = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), ms);
+  });
+  return { done, cancel: () => clearTimeout(timer) };
 }

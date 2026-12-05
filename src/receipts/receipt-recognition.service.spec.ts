@@ -122,7 +122,7 @@ describe('ClaudeReceiptReader', () => {
 
 describe('GeminiReceiptReader', () => {
   const fetchFn = jest.fn();
-  const reader = new GeminiReceiptReader('test-key', 'gemini-3.5-flash', fetchFn as unknown as typeof fetch);
+  const reader = new GeminiReceiptReader('test-key', 'gemini-3.5-flash', { fetchFn: fetchFn as unknown as typeof fetch });
   const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
   const answer = (overrides: Record<string, unknown> = {}) =>
     json(200, {
@@ -145,7 +145,15 @@ describe('GeminiReceiptReader', () => {
     const body = JSON.parse(init.body);
     expect(body.systemInstruction.parts[0].text).toBe(RECEIPT_PROMPT);
     expect(body.contents[0].parts[0]).toEqual({ inlineData: { mimeType: 'image/png', data: image.toString('base64') } });
-    expect(body.generationConfig).toMatchObject({ responseMimeType: 'application/json', responseSchema: GEMINI_RECEIPT_SCHEMA });
+    expect(body.generationConfig).toMatchObject({ responseMimeType: 'application/json', responseSchema: GEMINI_RECEIPT_SCHEMA,
+      thinkingConfig: { thinkingLevel: 'low' },
+    });
+
+    // GEMINI_THINKING_LEVEL= (пусто) — не задаём, решает модель.
+    fetchFn.mockResolvedValue(answer());
+    const modelDefault = new GeminiReceiptReader('k', 'm', { thinkingLevel: '', fetchFn: fetchFn as unknown as typeof fetch });
+    await modelDefault.read(image, 'image/png');
+    expect(JSON.parse(fetchFn.mock.calls[1][1].body).generationConfig.thinkingConfig).toBeUndefined();
   });
 
   it('пропускает «размышления» модели и склеивает текстовые части', async () => {
@@ -204,7 +212,7 @@ describe('GeminiReceiptReader', () => {
   });
 
   describe('запасная модель', () => {
-    const withFallback = new GeminiReceiptReader('test-key', ['flash', 'flash-lite'], fetchFn as unknown as typeof fetch);
+    const withFallback = new GeminiReceiptReader('test-key', ['flash', 'flash-lite'], { fetchFn: fetchFn as unknown as typeof fetch });
     const modelOf = (call: unknown[]) => String(call[0]).match(/models\/(.+):generateContent/)?.[1];
     const apiError = (code: number, status: string) => json(code, { error: { code, status, message: status } });
 
@@ -225,6 +233,34 @@ describe('GeminiReceiptReader', () => {
       expect(fetchFn).toHaveBeenCalledTimes(2);
     });
 
+    it('основная долго молчит — параллельно спрашивает запасную, лишний запрос отменяет', async () => {
+      const hedging = new GeminiReceiptReader('test-key', ['flash', 'flash-lite'], {
+        hedgeAfterMs: 20,
+        fetchFn: fetchFn as unknown as typeof fetch,
+      });
+      let primarySignal: AbortSignal | undefined;
+      fetchFn.mockImplementation((url: string, init: RequestInit) => {
+        if (modelOf([url]) === 'flash-lite') return Promise.resolve(answer());
+        primarySignal = init.signal!;
+        // «Зависшая» основная модель: отвечает, только когда её отменят.
+        return new Promise((_, reject) => init.signal!.addEventListener('abort', () => reject(new Error('aborted'))));
+      });
+      expect(await hedging.read(image, 'image/jpeg')).toBe(RECEIPT_JSON);
+      expect(fetchFn.mock.calls.map(modelOf)).toEqual(['flash', 'flash-lite']);
+      expect(primarySignal?.aborted).toBe(true);
+    });
+
+    it('основная ответила быстро — запасную не трогает', async () => {
+      const hedging = new GeminiReceiptReader('test-key', ['flash', 'flash-lite'], {
+        hedgeAfterMs: 50,
+        fetchFn: fetchFn as unknown as typeof fetch,
+      });
+      fetchFn.mockResolvedValue(answer());
+      expect(await hedging.read(image, 'image/jpeg')).toBe(RECEIPT_JSON);
+      await new Promise((resolve) => setTimeout(resolve, 80));
+      expect(fetchFn).toHaveBeenCalledTimes(1);
+    });
+
     it('плохое фото или неверный ключ — запасную не пробует', async () => {
       fetchFn.mockResolvedValueOnce(apiError(400, 'INVALID_ARGUMENT'));
       await expect(withFallback.read(image, 'image/jpeg')).rejects.toMatchObject({ reason: 'unreadable' });
@@ -241,7 +277,7 @@ describe('chooseReader', () => {
 
   it('по умолчанию — Claude, если есть его ключ, иначе Gemini', () => {
     expect(pick({ GEMINI_API_KEY: 'g' }, claude)).toBe('Claude claude-opus-5-5');
-    expect(pick({ GEMINI_API_KEY: 'g' }, null)).toBe('Gemini gemini-3.5-flash → gemini-3.5-flash-lite');
+    expect(pick({ GEMINI_API_KEY: 'g' }, null)).toBe('Gemini gemini-3.5-flash-lite → gemini-3.5-flash');
     expect(pick({}, null)).toBeNull();
   });
 
@@ -250,7 +286,7 @@ describe('chooseReader', () => {
       'Gemini gemini-x → gemini-y',
     );
     // Пустая запасная — без неё; совпадающая с основной не дублируется.
-    expect(pick({ GEMINI_API_KEY: 'g', GEMINI_FALLBACK_MODEL: '' }, null)).toBe('Gemini gemini-3.5-flash');
+    expect(pick({ GEMINI_API_KEY: 'g', GEMINI_FALLBACK_MODEL: '' }, null)).toBe('Gemini gemini-3.5-flash-lite');
     expect(pick({ GEMINI_API_KEY: 'g', GEMINI_MODEL: 'm', GEMINI_FALLBACK_MODEL: 'm' }, null)).toBe('Gemini m');
     expect(pick({ RECEIPT_PROVIDER: 'anthropic', RECEIPT_MODEL: 'claude-sonnet-5-5' }, claude)).toBe('Claude claude-sonnet-5-5');
     // Выбран Gemini, а ключа нет — выключено, а не молча Claude.
