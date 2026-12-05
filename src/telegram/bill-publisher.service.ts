@@ -9,7 +9,8 @@ import {
   cardCopyButton,
   MY_AMOUNT_BUTTON_TEXT,
   myAmountCallbackData,
-  payButton,
+  PAID_BUTTON_TEXT,
+  paidCallbackData,
 } from './bill-caption';
 import { MiniAppLinkService } from './mini-app-link.service';
 import { TELEGRAM_API } from './telegram.constants';
@@ -93,18 +94,21 @@ export class BillPublisherService {
   }
 
   /**
-   * «To‘ladim» и, если Mini App настроен, ссылка на него; ниже — «Mening summam»
-   * (своя сумма приходит в личку) и копирование карты без пробелов.
+   * «To‘ladim» (обычная, без цвета: кнопка общая для всех) и, если Mini App
+   * настроен, ссылка на него; ниже — «Mening summam» (своя сумма приходит в
+   * личку) и копирование карты без пробелов. Когда заплатили все, остаётся
+   * только «📱 Ilova» — платить больше некому.
    */
   private async keyboard(view: BillView): Promise<InlineKeyboard> {
     const allPaid = view.participants.every((p) => p.isPayer || p.status === 'PAID');
-    const keyboard = new InlineKeyboard().add(payButton(view.billId, allPaid));
+    const keyboard = new InlineKeyboard();
+    if (!allPaid) keyboard.text(PAID_BUTTON_TEXT, paidCallbackData(view.billId));
     const link = await this.links.groupLink(view.groupId).catch(() => null);
     if (link) keyboard.url(APP_BUTTON_TEXT, link);
     if (!allPaid) {
       keyboard.row().text(MY_AMOUNT_BUTTON_TEXT, myAmountCallbackData(view.billId));
     }
-    const card = cardCopyButton(view.payerCardNumber);
+    const card = allPaid ? null : cardCopyButton(view.payerCardNumber);
     if (card) keyboard.row().copyText(card.text, card.copy);
     return keyboard;
   }

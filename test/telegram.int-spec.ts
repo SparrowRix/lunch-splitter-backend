@@ -171,7 +171,7 @@ describe('Telegram-бот (PostgreSQL + фейковый Bot API)', () => {
     expect(options.caption).toContain('To‘ladi: 0/2.');
     // Своя сумма — в личку по «Mening summam»; карта копируется без пробелов.
     expect(options.reply_markup.inline_keyboard).toEqual([
-      [{ text: '⛔ To‘ladim', callback_data: `paid:${billId}`, style: 'danger' }],
+      [{ text: 'To‘ladim', callback_data: `paid:${billId}` }],
       [{ text: '📋 Mening summam', callback_data: `my:${billId}` }],
       [{ text: '💳 8600 1234 5678 9012', copy_text: { text: '8600123456789012' } }],
     ]);
@@ -202,8 +202,8 @@ describe('Telegram-бот (PostgreSQL + фейковый Bot API)', () => {
     expect(receipt).toContain('Nima uchun: tushlik');
     expect(receipt).toContain('Лагман');
     expect(receipt).toContain('Qancha: <b>48 300 so‘m</b>');
-    // Кнопка общая: красная, пока платят не все.
-    expect(edit.reply_markup.inline_keyboard[0][0]).toMatchObject({ text: '⛔ To‘ladim', style: 'danger' });
+    // Кнопка общая для всех — обычная, без значка и цвета.
+    expect(edit.reply_markup.inline_keyboard[0][0]).toEqual({ text: 'To‘ladim', callback_data: `paid:${billId}` });
 
     expect(await press(BEK)).toEqual({ text: 'Siz ushbu chek uchun to‘lovni allaqachon tasdiqlagansiz' });
     expect(await press(ALI)).toEqual({ text: 'Bu chekni o‘zingiz to‘lagansiz — sizdan qarz yo‘q' });
@@ -213,13 +213,8 @@ describe('Telegram-бот (PostgreSQL + фейковый Bot API)', () => {
     await press(DILYA);
     const allPaid = api.editMessageCaption.mock.calls[1][2];
     expect(allPaid.caption).toContain('🎉 Hamma to‘ladi!');
-    // Должников нет — «Mening summam» больше не нужна, карта остаётся.
-    // Заплатили все — кнопка зелёная.
-    expect(allPaid.reply_markup.inline_keyboard[0][0]).toMatchObject({ text: '✅ To‘ladim', style: 'success' });
-    expect(allPaid.reply_markup.inline_keyboard.flat().map((b: { text: string }) => b.text)).toEqual([
-      '✅ To‘ladim',
-      '💳 8600 1234 5678 9012',
-    ]);
+    // Заплатили все — остаётся только «📱 Ilova» (в тестах Mini App не настроен — кнопок нет).
+    expect(allPaid.reply_markup.inline_keyboard.flat()).toEqual([]);
   });
 
   it('«Mening summam» шлёт в личку только свою сумму; кто не открывал бота — ссылка на /start', async () => {

@@ -11,6 +11,7 @@ import {
   ParseUUIDPipe,
   Post,
   Put,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import { BillPaymentStatus } from '@prisma/client';
@@ -20,8 +21,12 @@ import {
   BillsService,
   CARD_ORDER,
   DebtsService,
+  GroupHistoryService,
   MAX_CARDS_PER_USER,
+  RECENT_BILLS_DEFAULT,
   SplitResult,
+  STATS_PERIODS,
+  StatsPeriod,
   toSavedCard,
 } from '../bills';
 import { GroupAccessService, isUuid } from '../groups';
@@ -50,6 +55,7 @@ export class ApiController {
     private readonly bills: BillsService,
     private readonly payments: BillPaymentsService,
     private readonly debts: DebtsService,
+    private readonly history: GroupHistoryService,
     private readonly publisher: BillPublisherService,
     private readonly recognition: ReceiptRecognitionService,
   ) {}
@@ -157,6 +163,30 @@ export class ApiController {
   async myBalance(@CurrentUser() auth: AuthUser) {
     const [myDebts, owedToMe] = await Promise.all([this.debts.myDebts(auth.userId), this.debts.owedToMe(auth.userId)]);
     return { myDebts, owedToMe };
+  }
+
+  /** «So‘nggi cheklar» группы — для главной. */
+  @Get('groups/:groupId/bills')
+  async recentBills(@CurrentUser() auth: AuthUser, @Param('groupId') groupId: string, @Query('limit') limit?: string) {
+    const group = await this.access.assertMember(groupId, auth);
+    const n = limit === undefined ? RECENT_BILLS_DEFAULT : Number(limit);
+    if (!Number.isInteger(n) || n < 1) throw new BadRequestException('limit: butun son kerak');
+    return { bills: await this.history.recentBills(group.id, auth.userId, n) };
+  }
+
+  /** «Chek tafsiloti» — только участникам группы, где чек создан. */
+  @Get('bills/:billId')
+  async billDetails(@CurrentUser() auth: AuthUser, @Param('billId', ParseUUIDPipe) billId: string) {
+    await this.access.assertMember(await this.history.billGroupId(billId), auth);
+    return this.history.billDetails(billId, auth.userId);
+  }
+
+  /** «Statistika» группы за неделю, месяц или год. */
+  @Get('groups/:groupId/stats')
+  async stats(@CurrentUser() auth: AuthUser, @Param('groupId') groupId: string, @Query('period') period = 'month') {
+    if (!STATS_PERIODS.includes(period as StatsPeriod)) throw new BadRequestException('period: week, month yoki year');
+    const group = await this.access.assertMember(groupId, auth);
+    return this.history.stats(group.id, auth.userId, period as StatsPeriod);
   }
 
   /** «To‘ladim» из Mini App — то же, что кнопка под фото. */

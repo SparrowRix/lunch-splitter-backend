@@ -5,4 +5,5 @@ export * from './bills.service';
 export * from './cards.service';
 export * from './debts.service';
 export * from './domain';
+export * from './group-history.service';
 export * from './dto';

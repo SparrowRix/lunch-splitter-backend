@@ -19,7 +19,8 @@ NestJS 11 (Fastify) · PostgreSQL (Prisma 7) · grammY · @napi-rs/canvas · Cla
 - **API для Mini App** (`src/api/`, под `/api`): авторизация по подписи
   `initData` (`Authorization: tma …`), доступ к группе — только участникам.
   Участники, создание чека (идемпотентно, `clientRequestId`), долги «кому я должен»
-  и «кто должен мне», отметки оплаты.
+  и «кто должен мне», отметки оплаты, последние чеки группы, детали чека и
+  статистика (неделя / месяц / год).
 - **Распознавание фото чека** (`src/receipts/`): Claude (`claude-opus-5-5`, vision +
   structured outputs) возвращает позиции, цены, процент и итог для формы.
   Или Google Gemini (есть бесплатный тариф). Включается ключом `ANTHROPIC_API_KEY`

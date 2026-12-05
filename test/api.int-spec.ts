@@ -199,7 +199,7 @@ describe('HTTP API Mini App (PostgreSQL + фейковый Bot API)', () => {
     const [, , options] = api.sendPhoto.mock.calls[0];
     expect(options.message_thread_id).toBe(5);
     expect(options.reply_markup.inline_keyboard[0]).toEqual([
-      { text: '⛔ To‘ladim', callback_data: `paid:${response.json().billId}`, style: 'danger' },
+      { text: 'To‘ladim', callback_data: `paid:${response.json().billId}` },
       { text: '📱 Ilova', url: `https://t.me/lunch_test_bot/tushlik?startapp=${groupId}` },
     ]);
 
@@ -336,6 +336,78 @@ describe('HTTP API Mini App (PostgreSQL + фейковый Bot API)', () => {
     // Плательщик может снять ошибочную отметку.
     await call('PUT', `/api/bills/${billId}/payments/${bek}`, auth(ALI), { status: 'PENDING' });
     expect((await call('GET', '/api/debts', auth(BEK))).json().myDebts[0].status).toBe('PENDING');
+  });
+
+  it('история группы: последние чеки, детали чека и статистика', async () => {
+    const { response } = await createLunch();
+    const billId = response.json().billId;
+
+    const recent = await call('GET', `/api/groups/${groupId}/bills`, auth(BEK));
+    expect(recent.statusCode).toBe(200);
+    expect(recent.json().bills).toEqual([
+      expect.objectContaining({
+        billId,
+        totalAmount: 113_850,
+        payerName: 'Ali Valiyev',
+        isMePayer: false,
+        debtorsCount: 2,
+        paidCount: 0,
+        myAmount: 52_900,
+        myStatus: 'PENDING',
+      }),
+    ]);
+    expect((await call('GET', `/api/groups/${groupId}/bills?limit=0`, auth(BEK))).statusCode).toBe(400);
+    expect((await call('GET', `/api/groups/${groupId}/bills`, auth(STRANGER))).statusCode).toBe(403);
+
+    await call('POST', `/api/bills/${billId}/pay`, auth(BEK));
+    const details = await call('GET', `/api/bills/${billId}`, auth(ALI));
+    expect(details.statusCode).toBe(200);
+    expect(details.json()).toMatchObject({
+      groupTitle: 'Ofis',
+      isMePayer: true,
+      subtotal: 99_000,
+      serviceFeePercent: 15,
+      serviceFeeAmount: 14_850,
+      totalAmount: 113_850,
+      items: [
+        { name: 'Хаш', quantity: 1, totalPrice: 45_000, eaters: ['Ali Valiyev'] },
+        { name: 'Лагман', quantity: 1, totalPrice: 42_000, eaters: ['Bek'] },
+        { name: 'Чай', quantity: 1, totalPrice: 12_000, eaters: ['Ali Valiyev', 'Bek', 'Timur'] },
+      ],
+    });
+    // Плательщик первым, дальше — кто ещё не вернул.
+    type Row = { name: string; isPayer: boolean; isGuest: boolean; isMe: boolean; amountDue: number; status: string };
+    expect(
+      details.json().participants.map((p: Row) => [p.name, p.isPayer, p.isGuest, p.isMe, p.amountDue, p.status]),
+    ).toEqual([
+      ['Ali Valiyev', true, false, true, 56_350, 'PAID'],
+      ['Timur', false, true, false, 4_600, 'PENDING'],
+      ['Bek', false, false, false, 52_900, 'PAID'],
+    ]);
+    expect(details.json().participants[0].dishes).toEqual(['Хаш', 'Чай 1/3']);
+    expect((await call('GET', `/api/bills/${billId}`, auth(STRANGER))).statusCode).toBe(403);
+    expect((await call('GET', '/api/bills/00000000-0000-4000-8000-000000000000', auth(ALI))).statusCode).toBe(404);
+
+    const stats = await call('GET', `/api/groups/${groupId}/stats?period=week`, auth(ALI));
+    expect(stats.statusCode).toBe(200);
+    expect(stats.json()).toMatchObject({
+      period: 'week',
+      spent: 56_350,
+      lunches: 1,
+      averageLunch: 56_350,
+      timesPaid: 1,
+      topDishes: [
+        { name: 'Хаш', count: 1 },
+        { name: 'Чай', count: 1 },
+      ],
+      topPayers: [{ name: 'Ali Valiyev', isMe: true, times: 1, amount: 113_850 }],
+    });
+    expect(stats.json().buckets).toHaveLength(7);
+    expect(stats.json().buckets[6].amount).toBe(56_350);
+    const bekStats = (await call('GET', `/api/groups/${groupId}/stats`, auth(BEK))).json();
+    expect(bekStats).toMatchObject({ period: 'month', spent: 52_900, timesPaid: 0 });
+    expect(bekStats.buckets).toHaveLength(4);
+    expect((await call('GET', `/api/groups/${groupId}/stats?period=day`, auth(ALI))).statusCode).toBe(400);
   });
 
   it('«Mening kartalarim»: добавить, сделать основной, удалить; чужие карты недоступны', async () => {

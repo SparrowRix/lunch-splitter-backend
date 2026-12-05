@@ -38,7 +38,9 @@ pnpm demo:render x.png   # как выглядит таблица чека
   чека), `largest-remainder.ts`, `card-number.ts`.
 - `bills/` — `BillsService` (создание чека в одной транзакции), `BillViewService`
   (данные для таблицы/подписи), `BillPaymentsService` (To‘ladim, отметки
-  плательщика), `DebtsService` («Qarzlarim» / «Menga qarzdorlar»), `render/` (PNG).
+  плательщика), `DebtsService` («Qarzlarim» / «Menga qarzdorlar»),
+  `GroupHistoryService` (последние чеки группы, «Chek tafsiloti», «Statistika»),
+  `render/` (PNG).
 - `groups/` — группы, участники, тема «Obeti»; `GroupAccessService` пускает в группу
   только участников (неизвестных проверяет через `getChatMember` и запоминает).
 - `telegram/` — бот: `TelegramUpdateHandler` (логика на объектах Bot API, без
@@ -65,8 +67,9 @@ pnpm demo:render x.png   # как выглядит таблица чека
   добавляется или поднимается; первая карта человека становится основной. Без карты в
   запросе берётся основная. Свои карты — `/api/cards` (GET, POST, PUT `:id/primary`,
   DELETE `:id`; удалили основную — основной становится последняя использованная).
-- Кнопка «To‘ladim» (`payButton`): «⛔» и `style: danger`, пока есть неоплатившие; «✅» и
-  `style: success` — в группе, когда заплатили все, в личке — когда заплатил сам человек.
+- «To‘ladim» под фото в группе — обычная кнопка (общая для всех, значок и цвет вводили бы
+  в заблуждение); когда заплатили все, остаётся только «📱 Ilova». В личке (`payButton`)
+  — «⛔» и `style: danger`, после оплаты — «✅» и `style: success`.
 - Под таблицей в группе: «To‘ladim», «📱 Ilova», «📋 Mening summam», копирование карты
   (`copy_text`, без пробелов). Кнопки в группе общие для всех, поэтому свою сумму
   человек получает **в личку** (`my:<billId>`); если бот ему ещё не писал (403),
@@ -77,6 +80,12 @@ pnpm demo:render x.png   # как выглядит таблица чека
 - После To‘ladim (группа, личка или Mini App) бот шлёт нажавшему квитанцию в личку
   (`notifyPaid`): Kimga / Nima uchun / Qancha; 403 молча пропускается.
 - Плательщику создаётся строка `bill_payments` сразу в статусе `PAID`.
+- История для Mini App: `GET /api/groups/:id/bills?limit=` (до 50), `GET /api/bills/:id`
+  (только участникам группы чека), `GET /api/groups/:id/stats?period=week|month|year`.
+  Статистика — по моим строкам `bill_payments` (траты = мои доли, и когда платил сам);
+  корзины по Ташкенту (UTC+5): неделя — 7 дней, месяц — 4 недели по 7 дней, год — 12
+  календарных месяцев. В «Ko‘p to‘laydiganlar» — текущее имя пользователя, а не снимок
+  `bills.payerName` (иначе один человек выглядел бы двумя).
 - To‘ladim — условный `updateMany` PENDING→PAID: повтор и гонка подтверждают один раз.
 - Создание чека идемпотентно по `clientRequestId` (uuid от Mini App).
 - Отправка в группу: Mini App ждёт её не дольше 12 с, дальше — в фоне; таймаут
