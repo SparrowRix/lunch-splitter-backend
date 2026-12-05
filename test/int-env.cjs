@@ -18,3 +18,5 @@ process.env.MINI_APP_SHORT_NAME = '';
 
 // Настоящий вызов Claude стоит денег; тесты подменяют клиент сами.
 process.env.ANTHROPIC_API_KEY = '';
+process.env.GEMINI_API_KEY = '';
+process.env.RECEIPT_PROVIDER = '';

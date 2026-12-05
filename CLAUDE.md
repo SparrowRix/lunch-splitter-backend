@@ -82,11 +82,19 @@ pnpm demo:render x.png   # как выглядит таблица чека
   Чек сохраняется, даже если отправить в группу не удалось.
 - Mini App: либо отдельный адрес + `CORS_ORIGINS`, либо `WEBAPP_DIST` — путь к `dist`
   фронтенда, тогда сервер раздаёт его сам.
+- Чеки читает Claude или Gemini (`RECEIPT_PROVIDER`; пусто — Claude при
+  `ANTHROPIC_API_KEY`, иначе Gemini при `GEMINI_API_KEY`). Общий промпт и разбор
+  ответа — `receipt-reader.ts` / `ReceiptRecognitionService`, модели — `ClaudeReceiptReader`
+  и `GeminiReceiptReader` (REST без SDK, `responseSchema` в формате OpenAPI с
+  `nullable`, повтор при 5xx; неверный ключ Google приходит как 400 `API_KEY_INVALID`).
+  Gemini — ради бесплатного тарифа; модель `GEMINI_MODEL` (по умолчанию `gemini-3.5-flash`,
+  ~20 запросов в сутки бесплатно), при 429/404/5xx — `GEMINI_FALLBACK_MODEL`
+  (`gemini-3.5-flash-lite`, ~500 в сутки). Сутки Google — по UTC−8 (сброс ~13:00 Ташкента).
 - Claude для чеков: модель `claude-opus-5-5` (`RECEIPT_MODEL`), vision + structured
   outputs (`output_config.format` json_schema), `effort: 'medium'`, серверный
   fallback при отказе (`betas: ['server-side-fallback-2026-07-01']`, `fallbacks: 'default'`).
   Результат только заполняет форму. Лимит — `RECEIPT_RECOGNITION_PER_HOUR` на
-  пользователя. Без `ANTHROPIC_API_KEY` функция выключена (`/api/me` → `features`).
+  пользователя. Без ключей функция выключена (`/api/me` → `features`).
 
 ## Деплой
 
@@ -121,6 +129,9 @@ Caddy (HTTPS для `DOMAIN`), `backup.sh` — pg_dump по cron. Миграци
   создаёт её и применяет миграции). `test/int-env.cjs` подменяет `DATABASE_URL`,
   ставит фейковый `BOT_TOKEN` и `BOT_POLLING=false`: иначе тестовый бот с рабочим
   токеном перехватывал `getUpdates`, и живой бот падал с 409 Conflict.
+- Google снимает старые модели Gemini для новых ключей (`gemini-2.5-flash` → 404
+  «no longer available to new users»). Список доступных: GET `v1beta/models` с ключом;
+  модель меняется в `GEMINI_MODEL`.
 - `@napi-rs/canvas` держит нативный хендл — в `jest.int.config.js` стоит `forceExit`.
 - `TelegramUpdateHandler` кэширует участников в памяти — в тестах модуль
   пересобирается перед каждым тестом.
@@ -142,4 +153,4 @@ Caddy (HTTPS для `DOMAIN`), `backup.sh` — pg_dump по cron. Миграци
 - Бот с настоящим токеном в настоящей группе (нужны `BOT_TOKEN`, `/setprivacy` → Disable,
   бот-администратор).
 - Mini App в Telegram (нужен HTTPS-адрес и `/newapp` в @BotFather → `MINI_APP_SHORT_NAME`).
-- Распознавание чека настоящей моделью (нужен `ANTHROPIC_API_KEY`).
+- Распознавание чека настоящей моделью (нужен `GEMINI_API_KEY` или `ANTHROPIC_API_KEY`).

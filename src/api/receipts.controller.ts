@@ -16,7 +16,7 @@ import { GroupAccessService } from '../groups';
 import { ReceiptRecognitionError, ReceiptRecognitionService, RecognitionRateLimiter } from '../receipts';
 import { ZodPipe } from './schemas';
 
-/** Фото до сжатия в Mini App может быть больше, но Claude принимает изображение до 5 МБ. */
+/** Фото до сжатия в Mini App может быть больше, но Claude принимает изображение до 5 МБ (Gemini — больше). */
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 
 const recognizeSchema = z.object({

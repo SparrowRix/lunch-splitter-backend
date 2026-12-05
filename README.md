@@ -22,7 +22,8 @@ NestJS 11 (Fastify) · PostgreSQL (Prisma 7) · grammY · @napi-rs/canvas · Cla
   и «кто должен мне», отметки оплаты.
 - **Распознавание фото чека** (`src/receipts/`): Claude (`claude-opus-5-5`, vision +
   structured outputs) возвращает позиции, цены, процент и итог для формы.
-  Включается ключом `ANTHROPIC_API_KEY`.
+  Или Google Gemini (есть бесплатный тариф). Включается ключом `ANTHROPIC_API_KEY`
+  или `GEMINI_API_KEY`, выбор — `RECEIPT_PROVIDER`.
 
 ## Запуск
 
@@ -47,7 +48,7 @@ pnpm start:dev                  # API + бот (long polling) на :3000
 | `MINI_APP_SHORT_NAME`, `BOT_USERNAME` | ссылка `t.me/<bot>/<app>?startapp=<groupId>` и кнопка «📱 Ilova» |
 | `CORS_ORIGINS` | адреса фронтенда через запятую, если он на своём домене |
 | `WEBAPP_DIST` | путь к `dist` собранного фронтенда — раздавать его с этого же адреса |
-| `ANTHROPIC_API_KEY`, `RECEIPT_MODEL`, `RECEIPT_RECOGNITION_PER_HOUR` | распознавание чеков |
+| `RECEIPT_PROVIDER`, `ANTHROPIC_API_KEY`, `RECEIPT_MODEL`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_FALLBACK_MODEL`, `RECEIPT_RECOGNITION_PER_HOUR` | распознавание чеков |
 | `INIT_DATA_MAX_AGE_SECONDS`, `TELEGRAM_TIMEOUT_SECONDS` | сроки и таймауты |
 
 ## Настройка бота
