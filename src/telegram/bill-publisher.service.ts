@@ -9,8 +9,7 @@ import {
   cardCopyButton,
   MY_AMOUNT_BUTTON_TEXT,
   myAmountCallbackData,
-  PAID_BUTTON_TEXT,
-  paidCallbackData,
+  payButton,
 } from './bill-caption';
 import { MiniAppLinkService } from './mini-app-link.service';
 import { TELEGRAM_API } from './telegram.constants';
@@ -98,10 +97,11 @@ export class BillPublisherService {
    * (своя сумма приходит в личку) и копирование карты без пробелов.
    */
   private async keyboard(view: BillView): Promise<InlineKeyboard> {
-    const keyboard = new InlineKeyboard().text(PAID_BUTTON_TEXT, paidCallbackData(view.billId));
+    const allPaid = view.participants.every((p) => p.isPayer || p.status === 'PAID');
+    const keyboard = new InlineKeyboard().add(payButton(view.billId, allPaid));
     const link = await this.links.groupLink(view.groupId).catch(() => null);
     if (link) keyboard.url(APP_BUTTON_TEXT, link);
-    if (view.participants.some((p) => !p.isPayer && p.status === 'PENDING')) {
+    if (!allPaid) {
       keyboard.row().text(MY_AMOUNT_BUTTON_TEXT, myAmountCallbackData(view.billId));
     }
     const card = cardCopyButton(view.payerCardNumber);

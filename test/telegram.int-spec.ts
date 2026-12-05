@@ -171,7 +171,7 @@ describe('Telegram-бот (PostgreSQL + фейковый Bot API)', () => {
     expect(options.caption).toContain('To‘ladi: 0/2.');
     // Своя сумма — в личку по «Mening summam»; карта копируется без пробелов.
     expect(options.reply_markup.inline_keyboard).toEqual([
-      [{ text: 'To‘ladim', callback_data: `paid:${billId}` }],
+      [{ text: '⛔ To‘ladim', callback_data: `paid:${billId}`, style: 'danger' }],
       [{ text: '📋 Mening summam', callback_data: `my:${billId}` }],
       [{ text: '💳 8600 1234 5678 9012', copy_text: { text: '8600123456789012' } }],
     ]);
@@ -202,7 +202,8 @@ describe('Telegram-бот (PostgreSQL + фейковый Bot API)', () => {
     expect(receipt).toContain('Nima uchun: tushlik');
     expect(receipt).toContain('Лагман');
     expect(receipt).toContain('Qancha: <b>48 300 so‘m</b>');
-    expect(edit.reply_markup.inline_keyboard[0][0].text).toBe('To‘ladim');
+    // Кнопка общая: красная, пока платят не все.
+    expect(edit.reply_markup.inline_keyboard[0][0]).toMatchObject({ text: '⛔ To‘ladim', style: 'danger' });
 
     expect(await press(BEK)).toEqual({ text: 'Siz ushbu chek uchun to‘lovni allaqachon tasdiqlagansiz' });
     expect(await press(ALI)).toEqual({ text: 'Bu chekni o‘zingiz to‘lagansiz — sizdan qarz yo‘q' });
@@ -213,8 +214,10 @@ describe('Telegram-бот (PostgreSQL + фейковый Bot API)', () => {
     const allPaid = api.editMessageCaption.mock.calls[1][2];
     expect(allPaid.caption).toContain('🎉 Hamma to‘ladi!');
     // Должников нет — «Mening summam» больше не нужна, карта остаётся.
+    // Заплатили все — кнопка зелёная.
+    expect(allPaid.reply_markup.inline_keyboard[0][0]).toMatchObject({ text: '✅ To‘ladim', style: 'success' });
     expect(allPaid.reply_markup.inline_keyboard.flat().map((b: { text: string }) => b.text)).toEqual([
-      'To‘ladim',
+      '✅ To‘ladim',
       '💳 8600 1234 5678 9012',
     ]);
   });
@@ -232,7 +235,7 @@ describe('Telegram-бот (PostgreSQL + фейковый Bot API)', () => {
     expect(options.reply_markup.inline_keyboard).toEqual([
       [{ text: '📋 48 300 so‘m', copy_text: { text: '48300' } }],
       [{ text: '💳 8600 1234 5678 9012', copy_text: { text: '8600123456789012' } }],
-      [{ text: '⛔ To‘ladim', callback_data: `paid:${billId}` }],
+      [{ text: '⛔ To‘ladim', callback_data: `paid:${billId}`, style: 'danger' }],
     ]);
 
     // Бот не может написать первым → Telegram откроет чат с ботом, а /start пришлёт сумму.
@@ -248,7 +251,7 @@ describe('Telegram-бот (PostgreSQL + фейковый Bot API)', () => {
 
     expect(await press(ALI)).toEqual({ text: 'Bu chekni o‘zingiz to‘lagansiz — sizdan qarz yo‘q', showAlert: false });
     expect(await press(tgUser(1, 'Begona'))).toEqual({ text: 'Siz bu tushlik ishtirokchilari ro‘yxatida yo‘qsiz', showAlert: false });
-    // «⛔ To‘ladim» в личном сообщении: оплата отмечена, кнопка там стала «✅ To‘langan».
+    // «⛔ To‘ladim» в личном сообщении: оплата отмечена, кнопка там стала зелёной «✅ To‘ladim».
     const dm = {
       message_id: 77,
       date: 0,
@@ -258,7 +261,7 @@ describe('Telegram-бот (PostgreSQL + фейковый Bot API)', () => {
     await handler.onCallbackQuery({ id: 'q', from: BEK, chat_instance: 'c', data: `paid:${billId}`, message: dm });
     const [dmChat, dmId, markup] = api.editMessageReplyMarkup.mock.calls[0];
     expect([dmChat, dmId]).toEqual([BEK.id, 77]);
-    expect(markup.reply_markup.inline_keyboard.at(-1)).toEqual([{ text: '✅ To‘langan', callback_data: `paid:${billId}` }]);
+    expect(markup.reply_markup.inline_keyboard.at(-1)).toEqual([{ text: '✅ To‘ladim', callback_data: `paid:${billId}`, style: 'success' }]);
     expect(await press(BEK)).toEqual({
       text: 'Siz bu chek uchun 48 300 so‘m to‘lovni allaqachon tasdiqlagansiz',
       showAlert: true,

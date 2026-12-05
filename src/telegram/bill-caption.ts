@@ -6,7 +6,6 @@ import { formatDate, formatMoney } from '../bills/render/format';
 /** Лимит Telegram на подпись к фото. */
 export const CAPTION_LIMIT = 1024;
 
-export const PAID_BUTTON_TEXT = 'To‘ladim';
 const PAID_PREFIX = 'paid:';
 
 export function paidCallbackData(billId: string): string {
@@ -87,9 +86,22 @@ export function buildPaidReceipt(view: BillView, participant: BillView['particip
   ].join('\n');
 }
 
-/** Кнопка оплаты в личке: ⛔ — ещё не оплачено, ✅ — уже оплачено. */
+/**
+ * Кнопка «To‘ladim»: ⛔ и красная — ещё не оплачено, ✅ и зелёная — оплачено.
+ * В личке — про самого человека; под фото в группе кнопка общая, поэтому
+ * зелёной становится, когда заплатили все. Цвет (style) показывают новые
+ * клиенты Telegram, старые просто игнорируют поле — значок виден всем.
+ */
 export const PAY_BUTTON_PENDING = '⛔ To‘ladim';
-export const PAY_BUTTON_DONE = '✅ To‘langan';
+export const PAY_BUTTON_DONE = '✅ To‘ladim';
+
+export function payButton(billId: string, paid: boolean) {
+  return {
+    text: paid ? PAY_BUTTON_DONE : PAY_BUTTON_PENDING,
+    callback_data: paidCallbackData(billId),
+    style: paid ? ('success' as const) : ('danger' as const),
+  };
+}
 
 export interface CopyButton {
   /** Надпись: числа разбиты пробелами, чтобы их было легко прочитать. */

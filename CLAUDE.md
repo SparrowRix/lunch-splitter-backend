@@ -65,6 +65,8 @@ pnpm demo:render x.png   # как выглядит таблица чека
   добавляется или поднимается; первая карта человека становится основной. Без карты в
   запросе берётся основная. Свои карты — `/api/cards` (GET, POST, PUT `:id/primary`,
   DELETE `:id`; удалили основную — основной становится последняя использованная).
+- Кнопка «To‘ladim» (`payButton`): «⛔» и `style: danger`, пока есть неоплатившие; «✅» и
+  `style: success` — в группе, когда заплатили все, в личке — когда заплатил сам человек.
 - Под таблицей в группе: «To‘ladim», «📱 Ilova», «📋 Mening summam», копирование карты
   (`copy_text`, без пробелов). Кнопки в группе общие для всех, поэтому свою сумму
   человек получает **в личку** (`my:<billId>`); если бот ему ещё не писал (403),
@@ -87,9 +89,14 @@ pnpm demo:render x.png   # как выглядит таблица чека
   ответа — `receipt-reader.ts` / `ReceiptRecognitionService`, модели — `ClaudeReceiptReader`
   и `GeminiReceiptReader` (REST без SDK, `responseSchema` в формате OpenAPI с
   `nullable`, повтор при 5xx; неверный ключ Google приходит как 400 `API_KEY_INVALID`).
-  Gemini — ради бесплатного тарифа; модель `GEMINI_MODEL` (по умолчанию `gemini-3.5-flash`,
-  ~20 запросов в сутки бесплатно), при 429/404/5xx — `GEMINI_FALLBACK_MODEL`
-  (`gemini-3.5-flash-lite`, ~500 в сутки). Сутки Google — по UTC−8 (сброс ~13:00 Ташкента).
+  Gemini — ради бесплатного тарифа; модель `GEMINI_MODEL` (по умолчанию `gemini-3.5-flash-lite`:
+  3–6 с, ~500 запросов в сутки бесплатно), при 429/404/5xx — `GEMINI_FALLBACK_MODEL`
+  (`gemini-3.5-flash`, ~20 в сутки; на бесплатном тарифе часто отвечает 10–45 с). Сутки Google — по UTC−8 (сброс ~13:00 Ташкента).
+  `thinkingConfig.thinkingLevel` = `GEMINI_THINKING_LEVEL` (по умолчанию `low`): без него
+  Gemini 3 «размышляет» ~6 из 8 секунд, с `low` — ~2 с при том же результате.
+  Бесплатный тариф иногда держит запрос в очереди (тот же чек — 2 с или 45 с): если
+  основная молчит `HEDGE_AFTER_MS` (6 с), параллельно спрашиваем запасную, берём первый
+  ответ, второй запрос отменяем (AbortController).
 - Claude для чеков: модель `claude-opus-5-5` (`RECEIPT_MODEL`), vision + structured
   outputs (`output_config.format` json_schema), `effort: 'medium'`, серверный
   fallback при отказе (`betas: ['server-side-fallback-2026-07-01']`, `fallbacks: 'default'`).

@@ -199,7 +199,7 @@ describe('HTTP API Mini App (PostgreSQL + фейковый Bot API)', () => {
     const [, , options] = api.sendPhoto.mock.calls[0];
     expect(options.message_thread_id).toBe(5);
     expect(options.reply_markup.inline_keyboard[0]).toEqual([
-      { text: 'To‘ladim', callback_data: `paid:${response.json().billId}` },
+      { text: '⛔ To‘ladim', callback_data: `paid:${response.json().billId}`, style: 'danger' },
       { text: '📱 Ilova', url: `https://t.me/lunch_test_bot/tushlik?startapp=${groupId}` },
     ]);
 

@@ -11,9 +11,8 @@ import {
   buildMyAmountMessage,
   CONFIRM_MESSAGES,
   myAmountStartPayload,
-  PAY_BUTTON_DONE,
-  PAY_BUTTON_PENDING,
   paidCallbackData,
+  payButton,
   parseMyAmountCallbackData,
   parseMyAmountStartPayload,
   parsePaidCallbackData,
@@ -168,7 +167,7 @@ export class TelegramUpdateHandler {
     const keyboard = message.reply_markup.inline_keyboard.map((row) =>
       row.map((button) =>
         'callback_data' in button && button.callback_data === paidCallbackData(billId)
-          ? { ...button, text: PAY_BUTTON_DONE }
+          ? payButton(billId, true)
           : button,
       ),
     );
@@ -222,7 +221,7 @@ export class TelegramUpdateHandler {
     const message = buildMyAmountMessage(view, participant);
     const keyboard = new InlineKeyboard().copyText(message.amountButton.text, message.amountButton.copy);
     if (message.cardButton) keyboard.row().copyText(message.cardButton.text, message.cardButton.copy);
-    keyboard.row().text(PAY_BUTTON_PENDING, paidCallbackData(billId));
+    keyboard.row().add(payButton(billId, false));
     try {
       await this.api.sendMessage(telegramUserId, message.text, { parse_mode: 'HTML', reply_markup: keyboard });
       return { kind: 'SENT' };
