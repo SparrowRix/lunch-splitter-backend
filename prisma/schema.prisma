@@ -184,6 +184,10 @@ model BillPayment {
   amountDue        Int               @map("amount_due")
   status           BillPaymentStatus @default(PENDING)
   paidAt           DateTime?         @map("paid_at") @db.Timestamptz(3)
+  // Чек исправили после того, как человек оплатил: amountDue − сколько он оплатил.
+  // Больше нуля — ему нужно доплатить, меньше — плательщик должен вернуть. null — разницы
+  // нет (или её уже уладили). Строка с amountDue = 0 — человека из чека убрали, а он платил.
+  adjustment       Int?
 
   bill Bill @relation(fields: [billId], references: [id], onDelete: Cascade)
   user User @relation(fields: [userId], references: [id])

@@ -19,8 +19,38 @@ interface BillPeople {
 }
 
 interface PaidBefore {
-  amountDue: number;
+  /** Сколько человек на самом деле перевёл (сумма долга на момент оплаты). */
+  paid: number;
   paidAt: Date | null;
+  /** Разница, о которой ему уже сообщали (после прошлой правки). */
+  adjustment: number | null;
+}
+
+/** Разница после правки: человек оплатил `paid`, а по исправленному чеку должен `due`. */
+export interface PaymentAdjustment {
+  userId: string;
+  paid: number;
+  due: number;
+}
+
+export interface UpdatedBill extends CreatedBill {
+  /** У кого после этой правки появилась или изменилась разница — им нужно сообщить. */
+  adjustments: PaymentAdjustment[];
+}
+
+/**
+ * Что можно делать с чеком: закрытый (все должники вернули деньги и разниц не осталось)
+ * нельзя ни править, ни удалять; удалять нельзя и тот, по которому хоть кто-то оплатил.
+ */
+export function billEditState(
+  payments: { userId: string; status: BillPaymentStatus; adjustment: number | null }[],
+  payerId: string,
+): { closed: boolean; anyonePaid: boolean } {
+  const debtors = payments.filter((p) => p.userId !== payerId);
+  return {
+    closed: debtors.length > 0 && debtors.every((p) => p.status === BillPaymentStatus.PAID && p.adjustment === null),
+    anyonePaid: debtors.some((p) => p.status === BillPaymentStatus.PAID),
+  };
 }
 
 export interface CreatedBill {
@@ -109,14 +139,20 @@ export class BillsService {
 
   /**
    * Исправляет чек целиком (те же данные, что при создании): позиции, доли и долги
-   * пересчитываются заново. Править может тот, кто создал чек, и плательщик.
-   * Отметка «оплатил» сохраняется только у того, чья сумма не изменилась (и если
-   * плательщик прежний): остальным придётся подтвердить новую сумму.
+   * пересчитываются заново. Править может тот, кто создал чек, и плательщик — пока
+   * чек не закрыт (не все вернули деньги).
+   *
+   * Кто уже оплатил, остаётся оплатившим: если его сумма изменилась, в строке долга
+   * появляется разница (adjustment) — доплатить или получить обратно. Она возвращается
+   * в `adjustments`, чтобы человеку сообщили. Поэтому сменить плательщика, когда
+   * кто-то уже перевёл деньги прежнему, нельзя.
    */
-  async updateBill(billId: string, input: Omit<CreateBillInput, 'groupId'>, actorUserId: string): Promise<CreatedBill> {
+  async updateBill(billId: string, input: Omit<CreateBillInput, 'groupId'>, actorUserId: string): Promise<UpdatedBill> {
     const split = this.split(input);
     return this.prisma.$transaction(async (tx) => {
       const bill = await this.lockEditable(tx, billId, actorUserId);
+      const state = billEditState(bill.payments, bill.payerId);
+      if (state.closed) throw new BadRequestException(localizedError('BILL_CLOSED'));
       const full: CreateBillInput = { ...input, groupId: bill.groupId };
       const guestKeys = this.validateGuests(full);
 
@@ -127,11 +163,15 @@ export class BillsService {
       await this.assertGroupMembers(tx, bill.groupId, existingUserIds);
       const people = await this.resolvePeople(tx, bill.groupId, full, split, existingUserIds);
 
+      if (state.anyonePaid && people.payerId !== bill.payerId) {
+        throw new BadRequestException(localizedError('BILL_PAYER_LOCKED'));
+      }
+
+      // Кто из должников уже оплатил и сколько на самом деле перевёл.
       const paidBefore = new Map<string, PaidBefore>();
-      if (people.payerId === bill.payerId) {
-        for (const p of bill.payments) {
-          if (p.status === BillPaymentStatus.PAID) paidBefore.set(p.userId, { amountDue: p.amountDue, paidAt: p.paidAt });
-        }
+      for (const p of bill.payments) {
+        if (p.userId === bill.payerId || p.status !== BillPaymentStatus.PAID) continue;
+        paidBefore.set(p.userId, { paid: p.amountDue - (p.adjustment ?? 0), paidAt: p.paidAt, adjustment: p.adjustment });
       }
 
       await tx.billItem.deleteMany({ where: { billId } });
@@ -145,13 +185,14 @@ export class BillsService {
           ...(full.receiptImageUrl ? { receiptImageUrl: full.receiptImageUrl } : {}),
         },
       });
-      await this.writeContent(tx, billId, full, split, people, paidBefore);
-      return { billId, split, userIdByParticipant: people.userIdByParticipant, duplicate: false };
+      const adjustments = await this.writeContent(tx, billId, full, split, people, paidBefore);
+      return { billId, split, userIdByParticipant: people.userIdByParticipant, duplicate: false, adjustments };
     });
   }
 
   /**
-   * Удаляет чек со всеми долями и долгами (тот, кто создал, или плательщик).
+   * Удаляет чек со всеми долями и долгами (тот, кто создал, или плательщик) — пока
+   * никто из должников не оплатил: иначе чьи-то переводы остались бы без чека.
    * Возвращает, где лежит сообщение с таблицей, — чтобы убрать его из группы.
    */
   async deleteBill(
@@ -160,6 +201,9 @@ export class BillsService {
   ): Promise<{ chatId: number; summaryMessageId: number | null; groupLanguage: string | null }> {
     return this.prisma.$transaction(async (tx) => {
       const bill = await this.lockEditable(tx, billId, actorUserId);
+      if (billEditState(bill.payments, bill.payerId).anyonePaid) {
+        throw new BadRequestException(localizedError('BILL_HAS_PAYMENTS'));
+      }
       await tx.bill.delete({ where: { id: billId } });
       return {
         chatId: Number(bill.group.telegramChatId),
@@ -240,7 +284,7 @@ export class BillsService {
     split: SplitResult,
     people: BillPeople,
     paidBefore: Map<string, PaidBefore>,
-  ): Promise<void> {
+  ): Promise<PaymentAdjustment[]> {
     const { userIdByParticipant, payerId, now } = people;
     for (const [index, item] of input.items.entries()) {
       const sharesForItem = split.participants.flatMap((p) =>
@@ -262,25 +306,46 @@ export class BillsService {
 
     // Строка долга есть у каждого, кому есть что платить; плательщик свою долю
     // уже оплатил сам.
-    await tx.billPayment.createMany({
-      data: split.participants
-        .filter((p) => p.totalDue > 0)
-        .map((p) => {
-          const userId = userIdByParticipant[p.participantKey];
-          const before = paidBefore.get(userId);
-          const isPayer = userId === payerId;
-          const stillPaid = before !== undefined && before.amountDue === p.totalDue;
-          return {
-            billId,
-            userId,
-            itemsAmount: p.itemsAmount,
-            serviceFeeAmount: p.serviceFeeAmount,
-            amountDue: p.totalDue,
-            status: isPayer || stillPaid ? BillPaymentStatus.PAID : BillPaymentStatus.PENDING,
-            paidAt: isPayer || stillPaid ? (before?.paidAt ?? now) : null,
-          };
-        }),
-    });
+    const rows = split.participants
+      .filter((p) => p.totalDue > 0)
+      .map((p) => {
+        const userId = userIdByParticipant[p.participantKey];
+        const isPayer = userId === payerId;
+        // Кто уже оплатил, остаётся оплатившим; изменилась сумма — запоминаем разницу.
+        const before = isPayer ? undefined : paidBefore.get(userId);
+        const difference = before ? p.totalDue - before.paid : 0;
+        return {
+          billId,
+          userId,
+          itemsAmount: p.itemsAmount,
+          serviceFeeAmount: p.serviceFeeAmount,
+          amountDue: p.totalDue,
+          status: isPayer || before ? BillPaymentStatus.PAID : BillPaymentStatus.PENDING,
+          paidAt: isPayer || before ? (before?.paidAt ?? now) : null,
+          adjustment: difference === 0 ? null : difference,
+        };
+      });
+    // Оплатил, а после правки в чеке его больше нет: вся его сумма — к возврату.
+    const present = new Set(rows.map((row) => row.userId));
+    for (const [userId, before] of paidBefore) {
+      if (present.has(userId) || userId === payerId || before.paid === 0) continue;
+      rows.push({
+        billId,
+        userId,
+        itemsAmount: 0,
+        serviceFeeAmount: 0,
+        amountDue: 0,
+        status: BillPaymentStatus.PAID,
+        paidAt: before.paidAt ?? now,
+        adjustment: -before.paid,
+      });
+    }
+    await tx.billPayment.createMany({ data: rows });
+
+    // Сообщать нужно только о новой или изменившейся разнице.
+    return rows
+      .filter((row) => row.adjustment !== null && row.adjustment !== (paidBefore.get(row.userId)?.adjustment ?? null))
+      .map((row) => ({ userId: row.userId, paid: row.amountDue - row.adjustment!, due: row.amountDue }));
   }
 
   private split(input: Pick<CreateBillInput, 'items' | 'serviceFeePercent' | 'receiptTotal'>): SplitResult {

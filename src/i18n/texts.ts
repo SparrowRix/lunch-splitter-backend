@@ -16,6 +16,9 @@ export const ERROR_CODES = [
   'NOT_GROUP_MEMBER',
   'BILL_NOT_FOUND',
   'BILL_EDIT_FORBIDDEN',
+  'BILL_CLOSED',
+  'BILL_HAS_PAYMENTS',
+  'BILL_PAYER_LOCKED',
   'ONLY_PAYER',
   'NOT_DEBTOR',
   'SETTLE_NOTHING',
@@ -61,6 +64,15 @@ export interface Texts {
     receiptTo: string;
     receiptFor: (date: string) => string;
     receiptAmount: string;
+    /** Чек исправили после оплаты: сообщение о разнице и кнопка «уладили». */
+    adjustTitle: (date: string) => string;
+    adjustPaid: string;
+    adjustNow: string;
+    adjustOwe: (amount: string, payer: string) => string;
+    adjustRefund: (amount: string, payer: string) => string;
+    adjustButton: string;
+    adjustDone: string;
+    adjustNothing: string;
   };
   /** То, что видит вся группа: таблица-PNG, подпись, кнопки, ответы на команды. */
   group: {
@@ -76,6 +88,8 @@ export interface Texts {
     total: string;
     edited: string;
     guest: string;
+    /** «farq +2 300» — рядом с оплатившим, чья сумма изменилась после правки. */
+    difference: string;
     allPaid: string;
     paidProgress: (paid: number, count: number) => string;
     paidSummary: (count: number) => string;
@@ -149,6 +163,14 @@ const uz: Texts = {
     receiptTo: 'Kimga',
     receiptFor: (date) => `Nima uchun: tushlik ${date}`,
     receiptAmount: 'Qancha',
+    adjustTitle: (date) => `Tushlik cheki o‘zgartirildi · ${date}`,
+    adjustPaid: 'Siz to‘lagansiz',
+    adjustNow: 'Yangi summa',
+    adjustOwe: (amount, payer) => `Farq: ${payer}ga yana ${amount} so‘m o‘tkazishingiz kerak.`,
+    adjustRefund: (amount, payer) => `Farq: ${payer} sizga ${amount} so‘m qaytarishi kerak.`,
+    adjustButton: '✅ Farq to‘g‘irlandi',
+    adjustDone: '✅ Farq to‘g‘irlangan deb belgilandi',
+    adjustNothing: 'Bu chek bo‘yicha to‘g‘irlanadigan farq yo‘q',
   },
   group: {
     title: 'Tushlik hisobi',
@@ -163,6 +185,7 @@ const uz: Texts = {
     total: 'Jami',
     edited: 'o‘zgartirildi',
     guest: 'mehmon',
+    difference: 'farq',
     allPaid: '🎉 Hamma to‘ladi!',
     paidProgress: (paid, count) => `To‘ladi: ${paid}/${count}. Pulni o‘tkazgach, «To‘ladim» tugmasini bosing.`,
     paidSummary: (count) => `✅ To‘lagan: ${count} kishi`,
@@ -215,6 +238,9 @@ const uz: Texts = {
     NOT_GROUP_MEMBER: () => 'Siz bu guruh a’zosi emassiz',
     BILL_NOT_FOUND: () => 'Chek topilmadi',
     BILL_EDIT_FORBIDDEN: () => 'Chekni faqat uni yaratgan odam yoki to‘lovchi o‘zgartira oladi',
+    BILL_CLOSED: () => 'Chek yopilgan: hamma to‘lagan. Uni o‘zgartirib bo‘lmaydi',
+    BILL_HAS_PAYMENTS: () => 'Kimdir allaqachon to‘lagan — chekni o‘chirib bo‘lmaydi',
+    BILL_PAYER_LOCKED: () => 'Kimdir allaqachon to‘lagan — to‘lovchini o‘zgartirib bo‘lmaydi',
     ONLY_PAYER: () => 'Faqat to‘lovchi belgilay oladi',
     NOT_DEBTOR: () => 'Bu odam chekda qarzdor emas',
     SETTLE_NOTHING: () => 'Bu odamga to‘lanmagan qarzingiz yo‘q',
@@ -261,6 +287,14 @@ const ru: Texts = {
     receiptTo: 'Кому',
     receiptFor: (date) => `За что: обед ${date}`,
     receiptAmount: 'Сколько',
+    adjustTitle: (date) => `Чек за обед изменён · ${date}`,
+    adjustPaid: 'Вы оплатили',
+    adjustNow: 'Новая сумма',
+    adjustOwe: (amount, payer) => `Разница: вам нужно доплатить ${amount} сум. Получатель: ${payer}.`,
+    adjustRefund: (amount, payer) => `Разница: ${payer} должен вернуть вам ${amount} сум.`,
+    adjustButton: '✅ Разница улажена',
+    adjustDone: '✅ Отмечено: разница улажена',
+    adjustNothing: 'По этому чеку нет разницы, которую нужно уладить',
   },
   group: {
     title: 'Счёт за обед',
@@ -275,6 +309,7 @@ const ru: Texts = {
     total: 'Итого',
     edited: 'изменён',
     guest: 'гость',
+    difference: 'разница',
     allPaid: '🎉 Все оплатили!',
     paidProgress: (paid, count) => `Оплатили: ${paid}/${count}. После перевода нажмите «Оплатил».`,
     paidSummary: (count) => `✅ Оплатили: ${count} чел.`,
@@ -327,6 +362,9 @@ const ru: Texts = {
     NOT_GROUP_MEMBER: () => 'Вы не участник этой группы',
     BILL_NOT_FOUND: () => 'Чек не найден',
     BILL_EDIT_FORBIDDEN: () => 'Изменить чек может только тот, кто его создал, или плательщик',
+    BILL_CLOSED: () => 'Чек закрыт: все оплатили. Изменить его нельзя',
+    BILL_HAS_PAYMENTS: () => 'Кто-то уже оплатил — удалить чек нельзя',
+    BILL_PAYER_LOCKED: () => 'Кто-то уже оплатил — сменить плательщика нельзя',
     ONLY_PAYER: () => 'Отмечать может только плательщик',
     NOT_DEBTOR: () => 'Этот человек не должен по чеку',
     SETTLE_NOTHING: () => 'У вас нет неоплаченных долгов этому человеку',
@@ -373,6 +411,14 @@ const en: Texts = {
     receiptTo: 'To',
     receiptFor: (date) => `For: lunch on ${date}`,
     receiptAmount: 'Amount',
+    adjustTitle: (date) => `Lunch bill changed · ${date}`,
+    adjustPaid: 'You paid',
+    adjustNow: 'New amount',
+    adjustOwe: (amount, payer) => `Difference: you need to transfer ${amount} UZS more to ${payer}.`,
+    adjustRefund: (amount, payer) => `Difference: ${payer} needs to return ${amount} UZS to you.`,
+    adjustButton: '✅ Difference settled',
+    adjustDone: '✅ Marked: difference settled',
+    adjustNothing: 'There is no difference to settle on this bill',
   },
   group: {
     title: 'Lunch bill',
@@ -387,6 +433,7 @@ const en: Texts = {
     total: 'Total',
     edited: 'edited',
     guest: 'guest',
+    difference: 'difference',
     allPaid: '🎉 Everyone has paid!',
     paidProgress: (paid, count) => `Paid: ${paid}/${count}. After the transfer, tap “I paid”.`,
     paidSummary: (count) => `✅ Paid: ${count}`,
@@ -439,6 +486,9 @@ const en: Texts = {
     NOT_GROUP_MEMBER: () => 'You are not a member of this group',
     BILL_NOT_FOUND: () => 'Bill not found',
     BILL_EDIT_FORBIDDEN: () => 'Only the person who created the bill or the payer can change it',
+    BILL_CLOSED: () => 'The bill is closed: everyone has paid. It can no longer be changed',
+    BILL_HAS_PAYMENTS: () => 'Someone has already paid — the bill cannot be deleted',
+    BILL_PAYER_LOCKED: () => 'Someone has already paid — the payer cannot be changed',
     ONLY_PAYER: () => 'Only the payer can mark this',
     NOT_DEBTOR: () => 'This person owes nothing on this bill',
     SETTLE_NOTHING: () => 'You have no unpaid debts to this person',

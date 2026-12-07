@@ -47,9 +47,12 @@ export function buildBillCaption(view: BillView): string {
     `💳 <b>${escapeHtml(view.payerName)}</b>${view.payerCardNumber ? `: ${formatCardNumber(view.payerCardNumber)}` : ''}`,
     `${t.total}: <b>${formatMoney(view.totalAmount)} ${all.currency}</b>`,
   ].join('\n');
-  const line = (p: BillView['participants'][number]) => paymentStatusLine(p, t.guest);
+  // Оплатил до правки чека, а сумма изменилась: рядом — сколько доплатить (+) или вернуть (−).
+  const line = (p: BillView['participants'][number]) =>
+    paymentStatusLine(p, t.guest) +
+    (p.adjustment ? ` (${t.difference} ${p.adjustment > 0 ? '+' : '−'}${formatMoney(Math.abs(p.adjustment))})` : '');
 
-  const debtors = view.participants.filter((p) => !p.isPayer);
+  const debtors = view.participants.filter((p) => !p.isPayer && p.amountDue > 0);
   if (debtors.length === 0) return header;
   const paid = debtors.filter((p) => p.status === 'PAID');
   const pending = debtors.filter((p) => p.status === 'PENDING');
@@ -184,6 +187,36 @@ export function buildMyAmountMessage(
     amountButton: { text: `📋 ${formatMoney(participant.amountDue)} ${t.currency}`, copy: String(participant.amountDue) },
     cardButton: cardCopyButton(view.payerCardNumber),
   };
+}
+
+/** Кнопка «Farq to‘g‘irlandi» под личным сообщением о разнице после правки чека. */
+export function adjustmentCallbackData(billId: string): string {
+  return `adj:${billId}`;
+}
+
+export function parseAdjustmentCallbackData(data: string | undefined): string | null {
+  const match = data?.match(/^adj:([0-9a-f-]{36})$/i);
+  return match ? match[1] : null;
+}
+
+/**
+ * Личное сообщение тому, кто оплатил до правки чека: сколько он перевёл, сколько
+ * должен теперь и что с разницей — доплатить плательщику или получить от него.
+ */
+export function buildAdjustmentMessage(view: BillView, paid: number, due: number, lang: Lang = DEFAULT_LANG): string {
+  const t = texts(lang);
+  const difference = due - paid;
+  const amount = formatMoney(Math.abs(difference));
+  const payer = escapeHtml(view.payerName);
+  return [
+    `✏️ <b>${t.bot.adjustTitle(formatDate(view.createdAt))}</b>`,
+    '',
+    `${t.bot.adjustPaid}: ${formatMoney(paid)} ${t.currency}`,
+    `${t.bot.adjustNow}: <b>${formatMoney(due)} ${t.currency}</b>`,
+    difference > 0
+      ? `${t.bot.adjustOwe(amount, payer)}${view.payerCardNumber ? `\n💳 ${formatCardNumber(view.payerCardNumber)}` : ''}`
+      : t.bot.adjustRefund(amount, payer),
+  ].join('\n');
 }
 
 export function escapeHtml(value: string): string {

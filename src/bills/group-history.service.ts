@@ -4,6 +4,7 @@ import { DEFAULT_LANG, Lang, localizedError, texts } from '../i18n';
 import { PrismaService } from '../prisma';
 import { decryptCardNumber } from './card-vault';
 import { shareLabel } from './bill-view.service';
+import { billEditState } from './bills.service';
 
 export const RECENT_BILLS_DEFAULT = 20;
 export const RECENT_BILLS_MAX = 50;
@@ -43,8 +44,10 @@ export interface BillDetails {
   totalAmount: number;
   payerId: string;
   editedAt: Date | null;
-  /** Править и удалять чек могут тот, кто его создал, и плательщик. */
+  /** Править чек могут тот, кто его создал, и плательщик — пока чек не закрыт (не все вернули). */
   canEdit: boolean;
+  /** Удалить — они же и только пока никто из должников не оплатил. */
+  canDelete: boolean;
   /** К чеку прикреплено фото (GET /api/bills/:id/receipt-image). */
   hasReceiptImage: boolean;
   /** shares — кто ел и с каким весом: по ним Mini App заполняет форму правки. */
@@ -66,6 +69,8 @@ export interface BillDetails {
     serviceFeeAmount: number;
     amountDue: number;
     status: BillPaymentStatus;
+    /** Разница после правки оплаченного чека: > 0 — доплатить, < 0 — ему вернуть. */
+    adjustment: number | null;
   }[];
 }
 
@@ -146,6 +151,8 @@ export class GroupHistoryService {
         dishesByUser.set(share.userId, [...(dishesByUser.get(share.userId) ?? []), label]);
       }
     }
+    const mine = bill.createdByUserId === userId || bill.payerId === userId;
+    const state = billEditState(bill.payments, bill.payerId);
     // Порядок: плательщик, потом должники — сначала кто ещё не вернул.
     const payments = [...bill.payments].sort(
       (a, b) =>
@@ -170,7 +177,8 @@ export class GroupHistoryService {
       totalAmount: bill.totalAmount,
       payerId: bill.payerId,
       editedAt: bill.editedAt,
-      canEdit: bill.createdByUserId === userId || bill.payerId === userId,
+      canEdit: mine && !state.closed,
+      canDelete: mine && !state.anyonePaid,
       hasReceiptImage: bill.receiptImageUrl !== null,
       items: bill.items.map((item) => ({
         name: item.name,
@@ -190,6 +198,7 @@ export class GroupHistoryService {
         serviceFeeAmount: p.serviceFeeAmount,
         amountDue: p.amountDue,
         status: p.status,
+        adjustment: p.adjustment,
       })),
     };
   }

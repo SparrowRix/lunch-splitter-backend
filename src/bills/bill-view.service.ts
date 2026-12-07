@@ -17,6 +17,10 @@ export interface BillViewParticipant {
   serviceFeeAmount: number;
   amountDue: number;
   status: BillPaymentStatus;
+  /** Разница после правки оплаченного чека: > 0 — доплатить, < 0 — вернуть ему. */
+  adjustment?: number | null;
+  /** Язык, выбранный человеком в Mini App (для личных сообщений бота). */
+  language?: Lang;
 }
 
 /** Всё, что нужно для таблицы-картинки и подписи под ней. */
@@ -102,6 +106,8 @@ export class BillViewService {
         serviceFeeAmount: p.serviceFeeAmount,
         amountDue: p.amountDue,
         status: p.status,
+        adjustment: p.adjustment,
+        language: resolveLang(p.user.language),
       })),
     };
   }

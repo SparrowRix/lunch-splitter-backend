@@ -11,6 +11,8 @@ export type ConfirmPaymentResult =
 
 export type SetStatusResult = 'UPDATED' | 'UNCHANGED' | 'NOT_PAYER' | 'NOT_PARTICIPANT' | 'BILL_NOT_FOUND';
 
+export type ResolveAdjustmentResult = 'RESOLVED' | 'NOTHING';
+
 @Injectable()
 export class BillPaymentsService {
   constructor(private readonly prisma: PrismaService) {}
@@ -42,11 +44,40 @@ export class BillPaymentsService {
 
     const { count } = await this.prisma.billPayment.updateMany({
       where: { billId, userId: debtorUserId, status: { not: status } },
-      data: { status, paidAt: status === BillPaymentStatus.PAID ? new Date() : null },
+      // Плательщик отметил заново — разница после правки чека больше не висит.
+      data: { status, paidAt: status === BillPaymentStatus.PAID ? new Date() : null, adjustment: null },
     });
     if (count === 1) return 'UPDATED';
     const exists = await this.prisma.billPayment.count({ where: { billId, userId: debtorUserId } });
     return exists ? 'UNCHANGED' : 'NOT_PARTICIPANT';
+  }
+
+  /** «Farq to‘g‘irlandi» из Mini App: человек доплатил или получил возврат после правки чека. */
+  async resolveAdjustmentByUser(billId: string, userId: string): Promise<ResolveAdjustmentResult> {
+    return this.resolveAdjustment(billId, { id: userId });
+  }
+
+  /** То же по кнопке в личном сообщении бота. */
+  async resolveAdjustmentByTelegramUser(billId: string, telegramUserId: number): Promise<ResolveAdjustmentResult> {
+    return this.resolveAdjustment(billId, { telegramId: BigInt(telegramUserId) });
+  }
+
+  /**
+   * Снимает разницу. Строка с нулевой суммой (человека убрали из чека, а он платил)
+   * после этого не нужна — удаляется.
+   */
+  private async resolveAdjustment(billId: string, user: Prisma.UserWhereInput): Promise<ResolveAdjustmentResult> {
+    const payment = await this.prisma.billPayment.findFirst({
+      where: { billId, user, adjustment: { not: null } },
+      select: { id: true, amountDue: true },
+    });
+    if (!payment) return 'NOTHING';
+    if (payment.amountDue === 0) {
+      await this.prisma.billPayment.deleteMany({ where: { id: payment.id } });
+    } else {
+      await this.prisma.billPayment.updateMany({ where: { id: payment.id }, data: { adjustment: null } });
+    }
+    return 'RESOLVED';
   }
 
   /**

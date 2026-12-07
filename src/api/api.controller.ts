@@ -239,11 +239,15 @@ export class ApiController {
     @Body(new ZodPipe(createBillSchema)) body: CreateBillBody,
   ) {
     await this.access.assertMember(await this.history.billGroupId(billId), auth);
-    const { split } = await this.bills.updateBill(
+    const { split, adjustments } = await this.bills.updateBill(
       billId,
       { ...body, clientRequestId: undefined, receiptImageUrl: await this.receiptImage(auth, body) },
       auth.userId,
     );
+    // Кто уже оплатил, а сумма изменилась, узнаёт о разнице из личного сообщения бота.
+    void this.publisher
+      .notifyAdjustments(billId, adjustments)
+      .catch((error) => this.logger.warn(`Сообщения о разнице по чеку ${billId} не отправлены: ${String(error)}`));
     return { billId, totalAmount: split.totalAmount, ...(await this.publishOutcome(billId, this.publisher.republish(billId))) };
   }
 
@@ -342,6 +346,18 @@ export class ApiController {
         .catch((error) => this.logger.warn(`Квитанция по чеку ${billId} не отправлена: ${String(error)}`));
     }
     return { result, message: texts(auth.language).bot.confirm[result] };
+  }
+
+  /**
+   * «Farq to‘g‘irlandi»: чек исправили после моей оплаты, разницу я доплатил или
+   * получил обратно. Подпись в группе обновляется.
+   */
+  @Post('bills/:billId/adjustment/resolve')
+  @HttpCode(200)
+  async resolveAdjustment(@CurrentUser() auth: AuthUser, @Param('billId', ParseUUIDPipe) billId: string) {
+    const result = await this.payments.resolveAdjustmentByUser(billId, auth.userId);
+    if (result === 'RESOLVED') await this.refreshCaption(billId);
+    return { result, message: texts(auth.language).bot[result === 'RESOLVED' ? 'adjustDone' : 'adjustNothing'] };
   }
 
   /** Плательщик отмечает, что участник вернул деньги (или снимает отметку). */

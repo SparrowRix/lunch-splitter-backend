@@ -56,7 +56,8 @@ export function renderBillTable(view: BillView): Buffer {
 
   const measureCanvas = createCanvas(10, 10);
   const measure = measureCanvas.getContext('2d');
-  const rows = view.participants.map((p) => {
+  // Строка с нулевой суммой — человека убрали из чека, ему только вернуть деньги: в таблице его нет.
+  const rows = view.participants.filter((p) => p.amountDue > 0).map((p) => {
     measure.font = `15px ${FONT}`;
     const dishLines = wrapText(measure, p.dishes.join(', '), COL.nameWidth, MAX_DISH_LINES);
     const height = ROW_PAD * 2 + NAME_LINE + dishLines.length * DISH_LINE;

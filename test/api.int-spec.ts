@@ -33,6 +33,7 @@ describe('HTTP API Mini App (PostgreSQL + фейковый Bot API)', () => {
     editMessageMedia: jest.fn(),
     deleteMessage: jest.fn(),
     sendDocument: jest.fn(),
+    sendMessage: jest.fn(),
     getChatMember: jest.fn(),
     getChatAdministrators: jest.fn(),
     getMe: jest.fn(),
@@ -513,9 +514,9 @@ describe('HTTP API Mini App (PostgreSQL + фейковый Bot API)', () => {
     const timur = before.participants.find((p: { name: string }) => p.name === 'Timur').userId;
     expect((await call('GET', `/api/bills/${billId}`, auth(BEK))).json().canEdit).toBe(false);
 
-    // Бек и гость уже «оплатили».
+    // Бек уже оплатил 52 900; гость Тимур — ещё нет.
     await call('POST', `/api/bills/${billId}/pay`, auth(BEK));
-    await call('PUT', `/api/bills/${billId}/payments/${timur}`, auth(ALI), { status: 'PAID' });
+    api.sendMessage.mockClear();
 
     const edited = {
       payer: { userId: ali },
@@ -542,15 +543,69 @@ describe('HTTP API Mini App (PostgreSQL + фейковый Bot API)', () => {
     const after = (await call('GET', `/api/bills/${billId}`, auth(ALI))).json();
     expect(after.totalAmount).toBe(111_550);
     expect(after.editedAt).not.toBeNull();
-    const status = (id: string) => {
-      const p = after.participants.find((x: { userId: string }) => x.userId === id);
-      return [p.amountDue, p.status];
+    const status = (details: { participants: { userId: string }[] }, id: string) => {
+      const p = details.participants.find((x) => x.userId === id) as unknown as Record<string, unknown>;
+      return [p.amountDue, p.status, p.adjustment];
     };
-    expect(status(bek)).toEqual([50_600, 'PENDING']); // сумма изменилась — платить заново
-    expect(status(timur)).toEqual([4_600, 'PAID']); // сумма та же — отметка осталась
+    // Бек остаётся оплатившим, но переплатил 2 300 — это разница; Тимур не платил.
+    expect(status(after, bek)).toEqual([50_600, 'PAID', -2_300]);
+    expect(status(after, timur)).toEqual([4_600, 'PENDING', null]);
     expect(await prisma.bill.count()).toBe(1);
     expect(await prisma.billItem.count()).toBe(3);
     expect(await prisma.user.count({ where: { fullName: 'Timur' } })).toBe(1);
+
+    // Беку пришло личное сообщение о разнице с кнопкой «Farq to‘g‘irlandi».
+    await new Promise((resolve) => setImmediate(resolve));
+    const [chatId, text, options] = api.sendMessage.mock.calls[0];
+    expect(chatId).toBe(BEK.id);
+    // Суммы пишутся с неразрывным пробелом между разрядами.
+    expect(text).toMatch(/52\s900/);
+    expect(text).toMatch(/Ali Valiyev sizga 2\s300 so‘m qaytarishi kerak/);
+    expect(options.reply_markup.inline_keyboard[0][0].callback_data).toBe(`adj:${billId}`);
+    expect(media.caption).toMatch(/\(farq −2\s300\)/);
+
+    // Пока кто-то оплатил: плательщика не сменить, чек не удалить.
+    expect((await call('PUT', `/api/bills/${billId}`, auth(ALI), { ...edited, payer: { userId: bek } })).statusCode).toBe(400);
+    expect((await call('DELETE', `/api/bills/${billId}`, auth(ALI))).statusCode).toBe(400);
+
+    // Повторная правка с той же суммой второе сообщение не шлёт; новая сумма — считает от оплаченного.
+    api.sendMessage.mockClear();
+    await call('PUT', `/api/bills/${billId}`, auth(ALI), edited);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(api.sendMessage).not.toHaveBeenCalled();
+
+    // Бек получил возврат и отмечает, что разница улажена.
+    expect((await call('POST', `/api/bills/${billId}/adjustment/resolve`, auth(ALI))).json().result).toBe('NOTHING');
+    expect((await call('POST', `/api/bills/${billId}/adjustment/resolve`, auth(BEK))).json().result).toBe('RESOLVED');
+    const settled = (await call('GET', `/api/bills/${billId}`, auth(ALI))).json();
+    expect(status(settled, bek)).toEqual([50_600, 'PAID', null]);
+    expect(settled).toMatchObject({ canEdit: true, canDelete: false });
+
+    // Вернул и Тимур — чек закрыт: ни править, ни удалять.
+    await call('PUT', `/api/bills/${billId}/payments/${timur}`, auth(ALI), { status: 'PAID' });
+    const closed = (await call('GET', `/api/bills/${billId}`, auth(ALI))).json();
+    expect(closed).toMatchObject({ canEdit: false, canDelete: false });
+    expect((await call('PUT', `/api/bills/${billId}`, auth(ALI), edited)).statusCode).toBe(400);
+    expect((await call('DELETE', `/api/bills/${billId}`, auth(ALI))).statusCode).toBe(400);
+  });
+
+  it('правка: оплатившего убрали из чека — вся его сумма к возврату, после отметки строка исчезает', async () => {
+    const { response, ali, bek } = await createLunch();
+    const billId = response.json().billId;
+    await call('POST', `/api/bills/${billId}/pay`, auth(BEK));
+    const update = await call('PUT', `/api/bills/${billId}`, auth(ALI), {
+      payer: { userId: ali },
+      payerCard: { number: '8600 1234 5678 9012' },
+      serviceFeePercent: 0,
+      items: [{ name: 'Хаш', totalPrice: 45_000, shares: [{ participant: ali }] }],
+    });
+    expect(update.statusCode).toBe(200);
+    const details = (await call('GET', `/api/bills/${billId}`, auth(BEK))).json();
+    const mine = details.participants.find((p: { userId: string }) => p.userId === bek);
+    expect(mine).toMatchObject({ amountDue: 0, status: 'PAID', adjustment: -52_900 });
+
+    await call('POST', `/api/bills/${billId}/adjustment/resolve`, auth(BEK));
+    expect(await prisma.billPayment.count({ where: { billId, userId: bek } })).toBe(0);
   });
 
   it('удаление чека: долги исчезают, сообщение из группы убирается; чужому нельзя', async () => {

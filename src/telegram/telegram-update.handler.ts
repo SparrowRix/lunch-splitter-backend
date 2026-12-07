@@ -14,6 +14,7 @@ import {
   myAmountStartPayload,
   paidCallbackData,
   payButton,
+  parseAdjustmentCallbackData,
   parseMyAmountCallbackData,
   parseMyAmountStartPayload,
   parsePaidCallbackData,
@@ -142,6 +143,9 @@ export class TelegramUpdateHandler {
 
   /** Кнопки «To‘ladim» и «Mening summam». Возвращает ответ на нажатие; null — кнопка не наша. */
   async onCallbackQuery(query: CallbackQuery): Promise<CallbackAnswer | null> {
+    const adjustmentBillId = parseAdjustmentCallbackData(query.data);
+    if (adjustmentBillId) return this.onAdjustmentButton(adjustmentBillId, query);
+
     const myAmountBillId = parseMyAmountCallbackData(query.data);
     const billId = myAmountBillId ?? parsePaidCallbackData(query.data);
     if (!billId) return null;
@@ -160,6 +164,22 @@ export class TelegramUpdateHandler {
       await this.markPrivatePaid(query.message, billId, lang);
     }
     return { text: confirmMessage(result, lang) };
+  }
+
+  /**
+   * «Farq to‘g‘irlandi» под личным сообщением: человек доплатил или получил возврат
+   * после правки чека. Кнопка после нажатия убирается, подпись в группе обновляется.
+   */
+  private async onAdjustmentButton(billId: string, query: CallbackQuery): Promise<CallbackAnswer> {
+    const lang = await this.groups.languageOf(query.from);
+    const result = await this.payments.resolveAdjustmentByTelegramUser(billId, query.from.id);
+    if (result === 'RESOLVED') await this.publisher.refreshCaption(billId).catch(() => undefined);
+    if (this.api && query.message) {
+      await this.api
+        .editMessageReplyMarkup(query.message.chat.id, query.message.message_id, { reply_markup: { inline_keyboard: [] } })
+        .catch(() => undefined);
+    }
+    return { text: result === 'RESOLVED' ? texts(lang).bot.adjustDone : texts(lang).bot.adjustNothing };
   }
 
   private async markPrivatePaid(

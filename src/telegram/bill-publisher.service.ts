@@ -5,6 +5,8 @@ import { renderBillTable } from '../bills/render/bill-table.renderer';
 import { BillView } from '../bills/bill-view.service';
 import { DEFAULT_LANG, Lang, texts } from '../i18n';
 import {
+  adjustmentCallbackData,
+  buildAdjustmentMessage,
   buildBillCaption,
   buildPaidReceipt,
   cardCopyButton,
@@ -93,6 +95,30 @@ export class BillPublisherService {
         parse_mode: 'HTML',
         reply_markup: new InlineKeyboard(),
       });
+    }
+  }
+
+  /**
+   * Чек исправили после того, как эти люди оплатили: каждому — личное сообщение о
+   * разнице с кнопкой «Farq to‘g‘irlandi» (на его языке). Кому бот написать не
+   * может (гость, не открывал бота), тот увидит разницу в Mini App и в группе.
+   */
+  async notifyAdjustments(billId: string, adjustments: { userId: string; paid: number; due: number }[]): Promise<void> {
+    if (!this.api || adjustments.length === 0) return;
+    const view = await this.bills.getBillView(billId);
+    for (const { userId, paid, due } of adjustments) {
+      const person = view.participants.find((p) => p.userId === userId);
+      if (!person || person.telegramId === null) continue;
+      const lang = person.language ?? DEFAULT_LANG;
+      try {
+        await this.api.sendMessage(person.telegramId, buildAdjustmentMessage(view, paid, due, lang), {
+          parse_mode: 'HTML',
+          reply_markup: new InlineKeyboard().text(texts(lang).bot.adjustButton, adjustmentCallbackData(billId)),
+        });
+      } catch (error) {
+        if (error instanceof GrammyError && (error.error_code === 403 || /chat not found/i.test(error.description))) continue;
+        this.logger.warn(`Сообщение о разнице по чеку ${billId} не отправлено: ${String(error)}`);
+      }
     }
   }
 
