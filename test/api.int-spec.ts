@@ -471,25 +471,6 @@ describe('HTTP API Mini App (PostgreSQL + фейковый Bot API)', () => {
     expect((await call('GET', `/api/bills/${billId}/receipt-image`, auth(ALI))).statusCode).toBe(404);
   });
 
-  it('подсказки блюд: названия и последняя цена из чеков группы, частые — первыми', async () => {
-    const { ali } = await createLunch();
-    await call('POST', `/api/groups/${groupId}/bills`, auth(ALI), {
-      payer: { userId: ali },
-      serviceFeePercent: 0,
-      items: [
-        { name: 'хаш', quantity: 2, totalPrice: 100_000, shares: [{ participant: ali }] },
-        { name: 'Сок', quantity: 3, totalPrice: 10_000, shares: [{ participant: ali }] },
-      ],
-    });
-    const { dishes } = (await call('GET', `/api/groups/${groupId}/dishes`, auth(ALI))).json();
-    // «Хаш» заказывали дважды: имя и цена за штуку — из последнего чека.
-    expect(dishes[0]).toEqual({ name: 'хаш', price: 50_000, count: 2 });
-    expect(dishes).toContainEqual({ name: 'Лагман', price: 42_000, count: 1 });
-    // 10 000 на 3 не делится — цену за штуку не подсказываем.
-    expect(dishes).toContainEqual({ name: 'Сок', price: null, count: 1 });
-    expect((await call('GET', `/api/groups/${groupId}/dishes`, auth(STRANGER))).statusCode).toBe(403);
-  });
-
   it('«Hammasini to‘ladim»: все долги одному человеку разом, встречный долг зачитывается', async () => {
     const { ali, bek } = await createLunch(); // Бек должен Али 52 900
     const second = await call('POST', `/api/groups/${groupId}/bills`, auth(BEK), {

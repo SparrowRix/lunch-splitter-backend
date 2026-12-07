@@ -257,13 +257,6 @@ export class ApiController {
     return (await this.images.claim(auth.userId, body.receiptImageId)) ?? undefined;
   }
 
-  /** Блюда прошлых чеков группы — подсказки названия и цены в форме чека. */
-  @Get('groups/:groupId/dishes')
-  async dishes(@CurrentUser() auth: AuthUser, @Param('groupId') groupId: string) {
-    const group = await this.access.assertMember(groupId, auth);
-    return { dishes: await this.history.dishSuggestions(group.id) };
-  }
-
   /** Долго ждать Telegram в Mini App не заставляем: отправка продолжится в фоне. */
   private async publishOutcome(billId: string, sending: Promise<unknown>) {
     const publishing = sending.then(
