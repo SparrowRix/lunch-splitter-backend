@@ -30,6 +30,8 @@ describe('HTTP API Mini App (PostgreSQL + фейковый Bot API)', () => {
   const api = {
     sendPhoto: jest.fn(),
     editMessageCaption: jest.fn(),
+    editMessageMedia: jest.fn(),
+    deleteMessage: jest.fn(),
     getChatMember: jest.fn(),
     getChatAdministrators: jest.fn(),
     getMe: jest.fn(),
@@ -366,6 +368,71 @@ describe('HTTP API Mini App (PostgreSQL + фейковый Bot API)', () => {
     // Плательщик может снять ошибочную отметку.
     await call('PUT', `/api/bills/${billId}/payments/${bek}`, auth(ALI), { status: 'PENDING' });
     expect((await call('GET', '/api/debts', auth(BEK))).json().myDebts[0].status).toBe('PENDING');
+  });
+
+  it('правка чека: суммы пересчитаны, таблица заменена, оплата сохраняется только при той же сумме', async () => {
+    const { response, ali, bek } = await createLunch();
+    const billId = response.json().billId;
+    const before = (await call('GET', `/api/bills/${billId}`, auth(ALI))).json();
+    expect(before).toMatchObject({ canEdit: true, payerId: ali, editedAt: null });
+    expect(before.items[2].shares).toHaveLength(3);
+    const timur = before.participants.find((p: { name: string }) => p.name === 'Timur').userId;
+    expect((await call('GET', `/api/bills/${billId}`, auth(BEK))).json().canEdit).toBe(false);
+
+    // Бек и гость уже «оплатили».
+    await call('POST', `/api/bills/${billId}/pay`, auth(BEK));
+    await call('PUT', `/api/bills/${billId}/payments/${timur}`, auth(ALI), { status: 'PAID' });
+
+    const edited = {
+      payer: { userId: ali },
+      payerCard: { number: '8600 1234 5678 9012', bank: 'Kapitalbank' },
+      serviceFeePercent: 15,
+      items: [
+        { name: 'Хаш', totalPrice: 45_000, shares: [{ participant: ali }] },
+        // Лагман стоил не 42 000, а 40 000.
+        { name: 'Лагман', totalPrice: 40_000, shares: [{ participant: bek }] },
+        { name: 'Чай', totalPrice: 12_000, shares: [{ participant: ali }, { participant: bek }, { participant: timur }] },
+      ],
+    };
+    // Не создатель и не плательщик — нельзя.
+    expect((await call('PUT', `/api/bills/${billId}`, auth(BEK), edited)).statusCode).toBe(403);
+
+    const update = await call('PUT', `/api/bills/${billId}`, auth(ALI), edited);
+    expect(update.statusCode).toBe(200);
+    expect(update.json()).toMatchObject({ billId, totalAmount: 111_550, published: true });
+    expect(api.sendPhoto).toHaveBeenCalledTimes(1);
+    const [chat, messageId, media] = api.editMessageMedia.mock.calls[0];
+    expect([chat, messageId]).toEqual([CHAT_ID, 777]);
+    expect(media.caption).toContain('o‘zgartirildi');
+
+    const after = (await call('GET', `/api/bills/${billId}`, auth(ALI))).json();
+    expect(after.totalAmount).toBe(111_550);
+    expect(after.editedAt).not.toBeNull();
+    const status = (id: string) => {
+      const p = after.participants.find((x: { userId: string }) => x.userId === id);
+      return [p.amountDue, p.status];
+    };
+    expect(status(bek)).toEqual([50_600, 'PENDING']); // сумма изменилась — платить заново
+    expect(status(timur)).toEqual([4_600, 'PAID']); // сумма та же — отметка осталась
+    expect(await prisma.bill.count()).toBe(1);
+    expect(await prisma.billItem.count()).toBe(3);
+    expect(await prisma.user.count({ where: { fullName: 'Timur' } })).toBe(1);
+  });
+
+  it('удаление чека: долги исчезают, сообщение из группы убирается; чужому нельзя', async () => {
+    const { response } = await createLunch();
+    const billId = response.json().billId;
+    expect((await call('DELETE', `/api/bills/${billId}`, auth(BEK))).statusCode).toBe(403);
+    expect((await call('DELETE', `/api/bills/${billId}`, auth(STRANGER))).statusCode).toBe(403);
+
+    const removed = await call('DELETE', `/api/bills/${billId}`, auth(ALI));
+    expect(removed.statusCode).toBe(200);
+    expect(api.deleteMessage).toHaveBeenCalledWith(CHAT_ID, 777);
+    expect(await prisma.bill.count()).toBe(0);
+    expect(await prisma.billPayment.count()).toBe(0);
+    expect(await prisma.billItemShare.count()).toBe(0);
+    expect((await call('GET', '/api/debts', auth(BEK))).json().myDebts).toEqual([]);
+    expect((await call('DELETE', `/api/bills/${billId}`, auth(ALI))).statusCode).toBe(404);
   });
 
   it('история группы: последние чеки, детали чека и статистика', async () => {

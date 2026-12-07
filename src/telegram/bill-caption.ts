@@ -7,6 +7,9 @@ import { DEFAULT_LANG, Lang, texts } from '../i18n';
 /** Лимит Telegram на подпись к фото. */
 export const CAPTION_LIMIT = 1024;
 
+/** Подпись вместо чека, который удалили, а сообщение бот убрать уже не смог. */
+export const CANCELLED_CAPTION = '❌ <b>Chek bekor qilindi</b>';
+
 /** Кнопка под фото в группе — общая для всех, поэтому без значка и цвета. */
 export const PAID_BUTTON_TEXT = 'To‘ladim';
 const PAID_PREFIX = 'paid:';
@@ -37,7 +40,7 @@ export const CONFIRM_MESSAGES: Record<ConfirmPaymentResult, string> = texts(DEFA
  */
 export function buildBillCaption(view: BillView): string {
   const header = [
-    `🍽 <b>Tushlik hisobi</b> · ${formatDate(view.createdAt)}`,
+    `🍽 <b>Tushlik hisobi</b> · ${formatDate(view.createdAt)}${view.editedAt ? ' · ✏️ o‘zgartirildi' : ''}`,
     `💳 <b>${escapeHtml(view.payerName)}</b>${view.payerCardNumber ? `: ${formatCardNumber(view.payerCardNumber)}` : ''}`,
     `Jami: <b>${formatMoney(view.totalAmount)} so‘m</b>`,
   ].join('\n');

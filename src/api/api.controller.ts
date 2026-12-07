@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Body,
   Controller,
+  Delete,
   ForbiddenException,
   Get,
   HttpCode,
@@ -163,16 +164,47 @@ export class ApiController {
       const { summaryMessageId } = await this.prisma.bill.findUniqueOrThrow({ where: { id: billId } });
       return { billId, totalAmount: split.totalAmount, published: summaryMessageId !== null, duplicate: true };
     }
-    const publishing = this.publisher.publish(billId).then(
+    return { billId, totalAmount: split.totalAmount, ...(await this.publishOutcome(billId, this.publisher.publish(billId))) };
+  }
+
+  /**
+   * Исправить чек: тело то же, что при создании. Таблица в группе заменяется в
+   * том же сообщении. Можно тому, кто создал чек, и плательщику.
+   */
+  @Put('bills/:billId')
+  async update(
+    @CurrentUser() auth: AuthUser,
+    @Param('billId', ParseUUIDPipe) billId: string,
+    @Body(new ZodPipe(createBillSchema)) body: CreateBillBody,
+  ) {
+    await this.access.assertMember(await this.history.billGroupId(billId), auth);
+    const { split } = await this.bills.updateBill(billId, { ...body, clientRequestId: undefined }, auth.userId);
+    return { billId, totalAmount: split.totalAmount, ...(await this.publishOutcome(billId, this.publisher.republish(billId))) };
+  }
+
+  /** Удалить чек вместе с долгами; таблица из группы убирается. */
+  @Delete('bills/:billId')
+  async remove(@CurrentUser() auth: AuthUser, @Param('billId', ParseUUIDPipe) billId: string) {
+    await this.access.assertMember(await this.history.billGroupId(billId), auth);
+    const { chatId, summaryMessageId } = await this.bills.deleteBill(billId, auth.userId);
+    if (summaryMessageId !== null) {
+      await this.publisher
+        .retract(chatId, summaryMessageId)
+        .catch((error) => this.logger.warn(`Чек ${billId} удалён, но сообщение в группе осталось: ${String(error)}`));
+    }
+    return { deleted: true };
+  }
+
+  /** Долго ждать Telegram в Mini App не заставляем: отправка продолжится в фоне. */
+  private async publishOutcome(billId: string, sending: Promise<unknown>) {
+    const publishing = sending.then(
       () => ({ published: true as const }),
       (error: unknown) => {
         this.logger.warn(`Чек ${billId} сохранён, но не отправлен в группу: ${String(error)}`);
         return { published: false as const, publishError: errorMessage(error) };
       },
     );
-    // Долго ждать Telegram в Mini App не заставляем: отправка продолжится в фоне.
-    const outcome = await Promise.race([publishing, delay(PUBLISH_WAIT_MS).then(() => ({ published: false as const, publishPending: true }))]);
-    return { billId, totalAmount: split.totalAmount, ...outcome };
+    return Promise.race([publishing, delay(PUBLISH_WAIT_MS).then(() => ({ published: false as const, publishPending: true }))]);
   }
 
   @Get('debts')

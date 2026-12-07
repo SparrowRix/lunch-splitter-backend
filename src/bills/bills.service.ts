@@ -1,5 +1,6 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { BillPaymentStatus, Prisma } from '@prisma/client';
+import { localizedError } from '../i18n';
 import { PrismaService } from '../prisma';
 import { decryptCardNumber, encryptCardNumber } from './card-vault';
 import { CARD_ORDER, rememberUsedCard } from './cards.service';
@@ -7,6 +8,20 @@ import { normalizeCardNumber, splitBill, SplitResult, SplitValidationError } fro
 import { CardInput, CreateBillInput } from './dto';
 
 type Tx = Prisma.TransactionClient;
+
+/** Кто есть кто в чеке: участники запроса → userId, плательщик и его карта. */
+interface BillPeople {
+  userIdByParticipant: Record<string, string>;
+  payerId: string;
+  payerName: string;
+  card: { number: string; holder?: string; bank?: string };
+  now: Date;
+}
+
+interface PaidBefore {
+  amountDue: number;
+  paidAt: Date | null;
+}
 
 export interface CreatedBill {
   billId: string;
@@ -76,91 +91,180 @@ export class BillsService {
       if ('userId' in input.payer) existingUserIds.push(input.payer.userId);
       await this.assertGroupMembers(tx, group.id, existingUserIds);
 
-      const userIdByParticipant: Record<string, string> = {};
-      for (const key of existingUserIds) userIdByParticipant[key] = key;
-      const payerGuestKey = 'guestKey' in input.payer ? input.payer.guestKey : undefined;
-      for (const guest of input.guests ?? []) {
-        const used = guest.key === payerGuestKey || split.participants.some((p) => p.participantKey === guest.key);
-        if (!used) continue;
-        userIdByParticipant[guest.key] = await this.createGuest(tx, group.id, guest.fullName);
-      }
-
-      const payerId =
-        'userId' in input.payer
-          ? input.payer.userId
-          : 'guestKey' in input.payer
-            ? userIdByParticipant[input.payer.guestKey]
-            : await this.createGuest(tx, group.id, input.payer.fullName);
-      const payer = await tx.user.findUniqueOrThrow({
-        where: { id: payerId },
-        // Без карты в запросе — основная карта плательщика (или последняя использованная).
-        include: { cards: { orderBy: CARD_ORDER, take: 1 } },
-      });
-      const card = this.resolveCard(input.payerCard, payer.cards[0]);
-      const now = new Date();
-      if (input.saveCardAsDefault !== false) {
-        // Карта попадает в список карт плательщика (или поднимается в нём наверх).
-        await rememberUsedCard(tx, payerId, card, input.payerCard !== undefined, now);
-      }
-
+      const people = await this.resolvePeople(tx, group.id, input, split, existingUserIds);
       const bill = await tx.bill.create({
         data: {
           groupId: group.id,
           threadId: group.obetiThreadId,
-          payerId,
-          payerName: payer.fullName,
-          payerCardNumber: encryptCardNumber(card.number),
-          payerCardHolder: card.holder ?? null,
-          payerCardBank: card.bank ?? null,
-          subtotal: split.subtotal,
-          serviceFeePercent: new Prisma.Decimal(input.serviceFeePercent),
-          serviceFeeAmount: split.serviceFeeAmount,
-          totalAmount: split.totalAmount,
+          ...this.billData(input, split, people),
           receiptImageUrl: input.receiptImageUrl ?? null,
           createdByUserId: input.createdByUserId ?? null,
           clientRequestId: input.clientRequestId ?? null,
         },
       });
+      await this.writeContent(tx, bill.id, input, split, people, new Map());
+      return { billId: bill.id, split, userIdByParticipant: people.userIdByParticipant, duplicate: false };
+    });
+  }
 
-      for (const [index, item] of input.items.entries()) {
-        const sharesForItem = split.participants.flatMap((p) =>
-          p.shares
-            .filter((s) => s.itemIndex === index)
-            .map((s) => ({ userId: userIdByParticipant[p.participantKey], shareRatio: s.ratio, amount: s.amount })),
-        );
-        await tx.billItem.create({
-          data: {
-            billId: bill.id,
-            position: index + 1,
-            name: item.name.trim(),
-            quantity: new Prisma.Decimal(item.quantity ?? 1),
-            totalPrice: item.totalPrice,
-            shares: { create: sharesForItem },
-          },
-        });
+  /**
+   * Исправляет чек целиком (те же данные, что при создании): позиции, доли и долги
+   * пересчитываются заново. Править может тот, кто создал чек, и плательщик.
+   * Отметка «оплатил» сохраняется только у того, чья сумма не изменилась (и если
+   * плательщик прежний): остальным придётся подтвердить новую сумму.
+   */
+  async updateBill(billId: string, input: Omit<CreateBillInput, 'groupId'>, actorUserId: string): Promise<CreatedBill> {
+    const split = this.split(input);
+    return this.prisma.$transaction(async (tx) => {
+      const bill = await this.lockEditable(tx, billId, actorUserId);
+      const full: CreateBillInput = { ...input, groupId: bill.groupId };
+      const guestKeys = this.validateGuests(full);
+
+      const existingUserIds = [
+        ...new Set(split.participants.map((p) => p.participantKey).filter((key) => !guestKeys.has(key))),
+      ];
+      if ('userId' in full.payer) existingUserIds.push(full.payer.userId);
+      await this.assertGroupMembers(tx, bill.groupId, existingUserIds);
+      const people = await this.resolvePeople(tx, bill.groupId, full, split, existingUserIds);
+
+      const paidBefore = new Map<string, PaidBefore>();
+      if (people.payerId === bill.payerId) {
+        for (const p of bill.payments) {
+          if (p.status === BillPaymentStatus.PAID) paidBefore.set(p.userId, { amountDue: p.amountDue, paidAt: p.paidAt });
+        }
       }
 
-      // Строка долга есть у каждого, кому есть что платить; плательщик свою долю
-      // уже оплатил сам.
-      await tx.billPayment.createMany({
-        data: split.participants
-          .filter((p) => p.totalDue > 0)
-          .map((p) => {
-            const userId = userIdByParticipant[p.participantKey];
-            const isPayer = userId === payerId;
-            return {
-              billId: bill.id,
-              userId,
-              itemsAmount: p.itemsAmount,
-              serviceFeeAmount: p.serviceFeeAmount,
-              amountDue: p.totalDue,
-              status: isPayer ? BillPaymentStatus.PAID : BillPaymentStatus.PENDING,
-              paidAt: isPayer ? now : null,
-            };
-          }),
-      });
+      await tx.billItem.deleteMany({ where: { billId } });
+      await tx.billPayment.deleteMany({ where: { billId } });
+      await tx.bill.update({ where: { id: billId }, data: { ...this.billData(full, split, people), editedAt: new Date() } });
+      await this.writeContent(tx, billId, full, split, people, paidBefore);
+      return { billId, split, userIdByParticipant: people.userIdByParticipant, duplicate: false };
+    });
+  }
 
-      return { billId: bill.id, split, userIdByParticipant, duplicate: false };
+  /**
+   * Удаляет чек со всеми долями и долгами (тот, кто создал, или плательщик).
+   * Возвращает, где лежит сообщение с таблицей, — чтобы убрать его из группы.
+   */
+  async deleteBill(billId: string, actorUserId: string): Promise<{ chatId: number; summaryMessageId: number | null }> {
+    return this.prisma.$transaction(async (tx) => {
+      const bill = await this.lockEditable(tx, billId, actorUserId);
+      await tx.bill.delete({ where: { id: billId } });
+      return { chatId: Number(bill.group.telegramChatId), summaryMessageId: bill.summaryMessageId };
+    });
+  }
+
+  /** Блокирует строку чека на время правки и проверяет право: создатель или плательщик. */
+  private async lockEditable(tx: Tx, billId: string, actorUserId: string) {
+    await tx.$queryRaw`SELECT id FROM bills WHERE id = ${billId}::uuid FOR UPDATE`;
+    const bill = await tx.bill.findUnique({ where: { id: billId }, include: { group: true, payments: true } });
+    if (!bill) throw new NotFoundException(localizedError('BILL_NOT_FOUND'));
+    if (bill.createdByUserId !== actorUserId && bill.payerId !== actorUserId) {
+      throw new ForbiddenException(localizedError('BILL_EDIT_FORBIDDEN'));
+    }
+    return bill;
+  }
+
+  /** Создаёт гостей чека, находит плательщика и его карту (и запоминает её). */
+  private async resolvePeople(
+    tx: Tx,
+    groupId: string,
+    input: CreateBillInput,
+    split: SplitResult,
+    existingUserIds: string[],
+  ): Promise<BillPeople> {
+    const userIdByParticipant: Record<string, string> = {};
+    for (const key of existingUserIds) userIdByParticipant[key] = key;
+    const payerGuestKey = 'guestKey' in input.payer ? input.payer.guestKey : undefined;
+    for (const guest of input.guests ?? []) {
+      const used = guest.key === payerGuestKey || split.participants.some((p) => p.participantKey === guest.key);
+      if (!used) continue;
+      userIdByParticipant[guest.key] = await this.createGuest(tx, groupId, guest.fullName);
+    }
+
+    const payerId =
+      'userId' in input.payer
+        ? input.payer.userId
+        : 'guestKey' in input.payer
+          ? userIdByParticipant[input.payer.guestKey]
+          : await this.createGuest(tx, groupId, input.payer.fullName);
+    const payer = await tx.user.findUniqueOrThrow({
+      where: { id: payerId },
+      // Без карты в запросе — основная карта плательщика (или последняя использованная).
+      include: { cards: { orderBy: CARD_ORDER, take: 1 } },
+    });
+    const card = this.resolveCard(input.payerCard, payer.cards[0]);
+    const now = new Date();
+    if (input.saveCardAsDefault !== false) {
+      // Карта попадает в список карт плательщика (или поднимается в нём наверх).
+      await rememberUsedCard(tx, payerId, card, input.payerCard !== undefined, now);
+    }
+    return { userIdByParticipant, payerId, payerName: payer.fullName, card, now };
+  }
+
+  /** Поля чека, которые задаются и при создании, и при правке. */
+  private billData(input: CreateBillInput, split: SplitResult, people: BillPeople) {
+    return {
+      payerId: people.payerId,
+      payerName: people.payerName,
+      payerCardNumber: encryptCardNumber(people.card.number),
+      payerCardHolder: people.card.holder ?? null,
+      payerCardBank: people.card.bank ?? null,
+      subtotal: split.subtotal,
+      serviceFeePercent: new Prisma.Decimal(input.serviceFeePercent),
+      serviceFeeAmount: split.serviceFeeAmount,
+      totalAmount: split.totalAmount,
+    };
+  }
+
+  /** Позиции, доли и долги чека. paidBefore — кто уже оплатил до правки (userId → сумма). */
+  private async writeContent(
+    tx: Tx,
+    billId: string,
+    input: CreateBillInput,
+    split: SplitResult,
+    people: BillPeople,
+    paidBefore: Map<string, PaidBefore>,
+  ): Promise<void> {
+    const { userIdByParticipant, payerId, now } = people;
+    for (const [index, item] of input.items.entries()) {
+      const sharesForItem = split.participants.flatMap((p) =>
+        p.shares
+          .filter((s) => s.itemIndex === index)
+          .map((s) => ({ userId: userIdByParticipant[p.participantKey], shareRatio: s.ratio, amount: s.amount })),
+      );
+      await tx.billItem.create({
+        data: {
+          billId,
+          position: index + 1,
+          name: item.name.trim(),
+          quantity: new Prisma.Decimal(item.quantity ?? 1),
+          totalPrice: item.totalPrice,
+          shares: { create: sharesForItem },
+        },
+      });
+    }
+
+    // Строка долга есть у каждого, кому есть что платить; плательщик свою долю
+    // уже оплатил сам.
+    await tx.billPayment.createMany({
+      data: split.participants
+        .filter((p) => p.totalDue > 0)
+        .map((p) => {
+          const userId = userIdByParticipant[p.participantKey];
+          const before = paidBefore.get(userId);
+          const isPayer = userId === payerId;
+          const stillPaid = before !== undefined && before.amountDue === p.totalDue;
+          return {
+            billId,
+            userId,
+            itemsAmount: p.itemsAmount,
+            serviceFeeAmount: p.serviceFeeAmount,
+            amountDue: p.totalDue,
+            status: isPayer || stillPaid ? BillPaymentStatus.PAID : BillPaymentStatus.PENDING,
+            paidAt: isPayer || stillPaid ? (before?.paidAt ?? now) : null,
+          };
+        }),
     });
   }
 

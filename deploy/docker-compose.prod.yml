@@ -41,6 +41,35 @@ services:
       driver: json-file
       options: { max-size: 10m, max-file: '3' }
 
+  # Ночная копия базы в deploy/backups/ (и в Telegram, если задан BACKUP_CHAT_ID).
+  backup:
+    build:
+      context: .
+      dockerfile_inline: |
+        FROM postgres:16-alpine
+        RUN apk add --no-cache curl
+    image: lunch-splitter-backup
+    restart: unless-stopped
+    entrypoint: ['sh', '/backup-loop.sh']
+    environment:
+      PGHOST: postgres
+      PGUSER: lunch
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGDATABASE: lunch_splitter
+      BACKUP_HOUR_UTC: ${BACKUP_HOUR_UTC:-22}
+      BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-14}
+      BACKUP_CHAT_ID: ${BACKUP_CHAT_ID:-}
+      BOT_TOKEN: ${BOT_TOKEN:-}
+    volumes:
+      - ./backups:/backups
+      - ./backup-loop.sh:/backup-loop.sh:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    logging:
+      driver: json-file
+      options: { max-size: 1m, max-file: '2' }
+
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped

@@ -162,15 +162,37 @@ Mini App с текстом «откройте из Telegram». Если серт
 
 ## 10. Резервные копии базы
 
-```bash
-chmod +x /opt/lunch-splitter/lunch-splitter-backend/deploy/backup.sh
-crontab -e
-# добавить строку — копия каждую ночь в 03:00 по времени сервера (UTC):
-0 3 * * * /opt/lunch-splitter/lunch-splitter-backend/deploy/backup.sh >> /opt/lunch-splitter/backup.log 2>&1
+Копию делает служба `backup` из `docker-compose.prod.yml` — сама, каждую ночь в
+22:00 UTC (03:00 Ташкента; `BACKUP_HOUR_UTC`). Файлы `lunch-ГГГГ-ММ-ДД_ЧЧММ.dump` лежат
+в `deploy/backups/` и хранятся 14 дней (`BACKUP_KEEP_DAYS`). cron не нужен.
+
+**Копия вне сервера.** Если сервер пропадёт, копии на нём пропадут вместе с ним.
+Впишите в `deploy/.env` свой Telegram id (его показывает, например, @userinfobot):
+
+```
+BACKUP_CHAT_ID=123456789
 ```
 
-Копии лежат в `deploy/backups/` и хранятся 14 дней. Время от времени скачивайте
-свежую копию к себе (`scp`): если сервер пропадёт, копии на нём пропадут вместе с ним.
+и перезапустите службу: `docker compose -f docker-compose.prod.yml up -d backup`. Бот
+будет каждую ночь присылать файл копии вам в личку (вы должны были хоть раз написать
+боту). Номера карт в копии зашифрованы — без `CARD_ENCRYPTION_KEY` их не прочитать,
+поэтому ключ храните отдельно.
+
+```bash
+cd /opt/lunch-splitter/lunch-splitter-backend/deploy
+docker compose -f docker-compose.prod.yml logs backup                         # когда была последняя копия
+docker compose -f docker-compose.prod.yml exec backup sh /backup-loop.sh now  # сделать копию сейчас
+./backup.sh                                                                   # то же без службы (перед обновлением)
+```
+
+Восстановить базу из копии (приложение на это время остановить):
+
+```bash
+docker compose -f docker-compose.prod.yml stop app
+docker compose -f docker-compose.prod.yml exec -T postgres \
+  pg_restore -U lunch -d lunch_splitter --clean --if-exists < backups/lunch-2026-12-07_2200.dump
+docker compose -f docker-compose.prod.yml start app
+```
 
 ## Обновление после новых коммитов
 

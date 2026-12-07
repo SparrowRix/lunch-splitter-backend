@@ -24,6 +24,8 @@ export interface BillView {
   billId: string;
   groupId: string;
   createdAt: Date;
+  /** Чек исправляли после отправки — подпись в группе это показывает. */
+  editedAt?: Date | null;
   chatId: number;
   threadId: number | null;
   summaryMessageId: number | null;
@@ -72,6 +74,7 @@ export class BillViewService {
       billId: bill.id,
       groupId: bill.groupId,
       createdAt: bill.createdAt,
+      editedAt: bill.editedAt,
       chatId: Number(bill.group.telegramChatId),
       threadId: bill.threadId,
       summaryMessageId: bill.summaryMessageId,

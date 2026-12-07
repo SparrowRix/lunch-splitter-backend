@@ -108,6 +108,15 @@ pnpm demo:render x.png   # как выглядит таблица чека
   `bills.payerName` (иначе один человек выглядел бы двумя).
 - To‘ladim — условный `updateMany` PENDING→PAID: повтор и гонка подтверждают один раз.
 - Создание чека идемпотентно по `clientRequestId` (uuid от Mini App).
+- **Правка и удаление чека** — тому, кто его создал, и плательщику (`canEdit` в деталях
+  чека; иначе 403 `BILL_EDIT_FORBIDDEN`). `PUT /api/bills/:id` принимает то же тело, что
+  создание: позиции, доли и долги переписываются целиком (`BillsService.updateBill`), id и
+  дата чека остаются, ставится `bills.edited_at`. Отметка PAID сохраняется только у того,
+  чья сумма не изменилась, и только если плательщик прежний. В группе то же сообщение
+  получает новую таблицу и подпись с «✏️ o‘zgartirildi» (`republish` → `editMessageMedia`;
+  сообщения нет — отправляется заново). `DELETE /api/bills/:id` удаляет чек каскадом и
+  убирает сообщение (`retract`: `deleteMessage`, а если боту уже нельзя — старше 48 ч —
+  подпись «❌ Chek bekor qilindi» без кнопок). Гости удалённого чека остаются в группе.
 - Отправка в группу: Mini App ждёт её не дольше 12 с, дальше — в фоне; таймаут
   запросов grammY — `TELEGRAM_TIMEOUT_SECONDS` (40 с, больше 30 с long polling).
   Чек сохраняется, даже если отправить в группу не удалось.
@@ -137,7 +146,9 @@ pnpm demo:render x.png   # как выглядит таблица чека
 `deploy/` — сервер (Oracle Cloud Always Free, ARM): `Dockerfile` собирает backend и
 Mini App в один образ (контекст — родительская папка с обоими репозиториями,
 исключения — `Dockerfile.dockerignore`), `docker-compose.prod.yml` — postgres + app +
-Caddy (HTTPS для `DOMAIN`), `backup.sh` — pg_dump по cron. Миграции применяются при
+Caddy (HTTPS для `DOMAIN`) + служба `backup` (`backup-loop.sh`: pg_dump каждую ночь в
+`deploy/backups/`, при `BACKUP_CHAT_ID` — копия этому человеку в Telegram), `backup.sh` —
+копия вручную перед обновлением. Миграции применяются при
 старте контейнера. Пошагово — `deploy/DEPLOY.md`. Образ на Debian slim (glibc для
 `@napi-rs/canvas`), с `openssl` для движка миграций Prisma.
 

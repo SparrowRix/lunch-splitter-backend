@@ -119,6 +119,8 @@ model Bill {
   // Ключ идемпотентности от Mini App: повтор запроса (обрыв связи) не создаёт второй чек.
   clientRequestId   String?  @unique @map("client_request_id") @db.Uuid
   createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  // Когда чек исправили в Mini App (null — не правили); в подписи в группе — «o‘zgartirildi».
+  editedAt          DateTime? @map("edited_at") @db.Timestamptz(3)
 
   group    Group         @relation(fields: [groupId], references: [id])
   payer    User          @relation("BillPayer", fields: [payerId], references: [id])

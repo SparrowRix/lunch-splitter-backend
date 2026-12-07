@@ -7,6 +7,7 @@ import { DEFAULT_LANG, Lang } from '../i18n';
 import {
   buildBillCaption,
   buildPaidReceipt,
+  CANCELLED_CAPTION,
   cardCopyButton,
   MY_AMOUNT_BUTTON_TEXT,
   myAmountCallbackData,
@@ -49,6 +50,53 @@ export class BillPublisherService {
     });
     await this.bills.setSummaryMessageId(billId, message.message_id);
     return message.message_id;
+  }
+
+  /**
+   * Чек исправили: в том же сообщении меняются таблица, подпись и кнопки. Если
+   * сообщения в группе нет (не отправилось или его удалили) — отправляем заново.
+   */
+  async republish(billId: string): Promise<number> {
+    const api = this.requireApi();
+    const view = await this.bills.getBillView(billId);
+    if (view.summaryMessageId === null) return this.publish(billId);
+    try {
+      await api.editMessageMedia(
+        view.chatId,
+        view.summaryMessageId,
+        {
+          type: 'photo',
+          media: new InputFile(renderBillTable(view), 'tushlik.png'),
+          caption: buildBillCaption(view),
+          parse_mode: 'HTML',
+        },
+        { reply_markup: await this.keyboard(view) },
+      );
+      return view.summaryMessageId;
+    } catch (error) {
+      if (error instanceof GrammyError && /message to edit not found|message_id_invalid/i.test(error.description)) {
+        return this.publish(billId);
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * Чек удалили: убираем таблицу из группы. Своё сообщение бот удаляет только
+   * первые 48 часов — позже помечаем его отменённым и снимаем кнопки.
+   */
+  async retract(chatId: number, messageId: number): Promise<void> {
+    if (!this.api) return;
+    try {
+      await this.api.deleteMessage(chatId, messageId);
+    } catch (error) {
+      if (error instanceof GrammyError && /message to delete not found/i.test(error.description)) return;
+      await this.api.editMessageCaption(chatId, messageId, {
+        caption: CANCELLED_CAPTION,
+        parse_mode: 'HTML',
+        reply_markup: new InlineKeyboard(),
+      });
+    }
   }
 
   /** Перерисовывает подпись со статусами оплат. Картинка не меняется. */

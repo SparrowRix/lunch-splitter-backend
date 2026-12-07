@@ -41,7 +41,18 @@ export interface BillDetails {
   serviceFeePercent: number;
   serviceFeeAmount: number;
   totalAmount: number;
-  items: { name: string; quantity: number; totalPrice: number; eaters: string[] }[];
+  payerId: string;
+  editedAt: Date | null;
+  /** Править и удалять чек могут тот, кто его создал, и плательщик. */
+  canEdit: boolean;
+  /** shares — кто ел и с каким весом: по ним Mini App заполняет форму правки. */
+  items: {
+    name: string;
+    quantity: number;
+    totalPrice: number;
+    eaters: string[];
+    shares: { userId: string; ratio: number }[];
+  }[];
   participants: {
     userId: string;
     name: string;
@@ -155,11 +166,15 @@ export class GroupHistoryService {
       serviceFeePercent: bill.serviceFeePercent.toNumber(),
       serviceFeeAmount: bill.serviceFeeAmount,
       totalAmount: bill.totalAmount,
+      payerId: bill.payerId,
+      editedAt: bill.editedAt,
+      canEdit: bill.createdByUserId === userId || bill.payerId === userId,
       items: bill.items.map((item) => ({
         name: item.name,
         quantity: item.quantity.toNumber(),
         totalPrice: item.totalPrice,
         eaters: item.shares.map((s) => s.user.fullName),
+        shares: item.shares.map((s) => ({ userId: s.userId, ratio: s.shareRatio })),
       })),
       participants: payments.map((p) => ({
         userId: p.userId,
