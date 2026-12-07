@@ -26,6 +26,16 @@ export interface RecentBill {
   myStatus: BillPaymentStatus | null;
 }
 
+/** Подсказка блюда в форме чека. price — за штуку; null, если из чека её не вывести. */
+export interface DishSuggestion {
+  name: string;
+  price: number | null;
+  count: number;
+}
+
+const DISH_HISTORY_ITEMS = 2000;
+const DISH_SUGGESTIONS_MAX = 300;
+
 /** «Chek tafsiloti». */
 export interface BillDetails {
   billId: string;
@@ -45,6 +55,8 @@ export interface BillDetails {
   editedAt: Date | null;
   /** Править и удалять чек могут тот, кто его создал, и плательщик. */
   canEdit: boolean;
+  /** К чеку прикреплено фото (GET /api/bills/:id/receipt-image). */
+  hasReceiptImage: boolean;
   /** shares — кто ел и с каким весом: по ним Mini App заполняет форму правки. */
   items: {
     name: string;
@@ -118,6 +130,33 @@ export class GroupHistoryService {
     });
   }
 
+  /**
+   * Блюда прошлых чеков группы для подсказок в форме: название (как писали в
+   * последний раз), цена за штуку из последнего чека и сколько раз заказывали.
+   * Самые частые — первыми.
+   */
+  async dishSuggestions(groupId: string): Promise<DishSuggestion[]> {
+    const items = await this.prisma.billItem.findMany({
+      where: { bill: { groupId } },
+      select: { name: true, quantity: true, totalPrice: true },
+      orderBy: { bill: { createdAt: 'desc' } },
+      take: DISH_HISTORY_ITEMS,
+    });
+    const byName = new Map<string, DishSuggestion>();
+    for (const item of items) {
+      const key = item.name.trim().toLowerCase();
+      const known = byName.get(key);
+      if (known) {
+        known.count += 1;
+        continue;
+      }
+      // Позиции идут от новых к старым: первая встреча — последняя цена.
+      const unit = item.totalPrice / item.quantity.toNumber();
+      byName.set(key, { name: item.name.trim(), price: Number.isInteger(unit) ? unit : null, count: 1 });
+    }
+    return [...byName.values()].sort((a, b) => b.count - a.count).slice(0, DISH_SUGGESTIONS_MAX);
+  }
+
   /** groupId чека — чтобы проверить, что спрашивает участник группы. */
   async billGroupId(billId: string): Promise<string> {
     const bill = await this.prisma.bill.findUnique({ where: { id: billId }, select: { groupId: true } });
@@ -169,6 +208,7 @@ export class GroupHistoryService {
       payerId: bill.payerId,
       editedAt: bill.editedAt,
       canEdit: bill.createdByUserId === userId || bill.payerId === userId,
+      hasReceiptImage: bill.receiptImageUrl !== null,
       items: bill.items.map((item) => ({
         name: item.name,
         quantity: item.quantity.toNumber(),

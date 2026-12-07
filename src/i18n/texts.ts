@@ -31,6 +31,7 @@ export const ERROR_CODES = [
   'RECEIPT_REFUSED',
   'RECEIPT_TOO_LONG',
   'RECEIPT_UNPARSABLE',
+  'RECEIPT_IMAGE_GONE',
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 export type ErrorParams = Record<string, string | number>;
@@ -134,6 +135,7 @@ const uz: Texts = {
     RECEIPT_REFUSED: () => 'Bu rasmni o‘qib bo‘lmadi',
     RECEIPT_TOO_LONG: () => 'Chek juda uzun — qismlarga bo‘lib suratga oling',
     RECEIPT_UNPARSABLE: () => 'Chekni o‘qib bo‘lmadi',
+    RECEIPT_IMAGE_GONE: () => 'Chek rasmi saqlanmagan yoki muddati o‘tgan',
   },
 };
 
@@ -198,6 +200,7 @@ const ru: Texts = {
     RECEIPT_REFUSED: () => 'Это фото прочитать не удалось',
     RECEIPT_TOO_LONG: () => 'Чек слишком длинный — сфотографируйте по частям',
     RECEIPT_UNPARSABLE: () => 'Не удалось прочитать чек',
+    RECEIPT_IMAGE_GONE: () => 'Фото чека не сохранено или срок его хранения истёк',
   },
 };
 
@@ -262,6 +265,7 @@ const en: Texts = {
     RECEIPT_REFUSED: () => 'This photo could not be read',
     RECEIPT_TOO_LONG: () => 'The receipt is too long — photograph it in parts',
     RECEIPT_UNPARSABLE: () => 'Could not read the receipt',
+    RECEIPT_IMAGE_GONE: () => 'The receipt photo was not saved or has expired',
   },
 };
 

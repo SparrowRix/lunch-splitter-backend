@@ -21,5 +21,8 @@ process.env.ANTHROPIC_API_KEY = '';
 process.env.GEMINI_API_KEY = '';
 process.env.RECEIPT_PROVIDER = '';
 
+// Фото чеков — во временную папку, а не в data/ проекта.
+process.env.RECEIPT_IMAGES_DIR = require('node:path').join(require('node:os').tmpdir(), 'lunch-splitter-test-receipts');
+
 // Ключ шифрования номеров карт — тестовый, не из рабочего .env.
 process.env.CARD_ENCRYPTION_KEY = '7e'.repeat(32);

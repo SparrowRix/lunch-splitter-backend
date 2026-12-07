@@ -3,6 +3,7 @@ import { Logger, Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ANTHROPIC_CLIENT, ClaudeReceiptReader } from './claude-receipt-reader';
 import { GeminiReceiptReader } from './gemini-receipt-reader';
+import { ReceiptImageStore } from './receipt-image.store';
 import { RECEIPT_READER, ReceiptReader } from './receipt-reader';
 import { ReceiptRecognitionService } from './receipt-recognition.service';
 import { RecognitionRateLimiter } from './recognition-rate-limiter';
@@ -24,8 +25,9 @@ import { RecognitionRateLimiter } from './recognition-rate-limiter';
     },
     ReceiptRecognitionService,
     RecognitionRateLimiter,
+    ReceiptImageStore,
   ],
-  exports: [ReceiptRecognitionService, RecognitionRateLimiter],
+  exports: [ReceiptRecognitionService, RecognitionRateLimiter, ReceiptImageStore],
 })
 export class ReceiptsModule {}
 

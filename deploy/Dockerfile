@@ -34,6 +34,8 @@ COPY lunch-splitter-backend/ ./
 # prisma.config.ts требует DATABASE_URL даже для generate — при сборке хватит заглушки.
 RUN DATABASE_URL=postgresql://build@localhost/build pnpm prisma:generate && pnpm build
 COPY --from=webapp /src/frontend/dist ./webapp
+# Фото чеков: сюда compose монтирует том; папка должна принадлежать node.
+RUN mkdir -p /app/data/receipts && chown -R node:node /app/data
 
 ENV NODE_ENV=production \
     PORT=3000 \

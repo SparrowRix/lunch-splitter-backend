@@ -31,6 +31,8 @@ export const billCalculationSchema = z.object({
 
 export const createBillSchema = billCalculationSchema.extend({
   clientRequestId: uuid.optional(),
+  /** imageId из ответа распознавания: фото прикрепляется к чеку. */
+  receiptImageId: uuid.optional(),
   payer: z.union([
     z.object({ userId: uuid }),
     z.object({ fullName: name }),

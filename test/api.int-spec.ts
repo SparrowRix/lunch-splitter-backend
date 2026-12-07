@@ -4,7 +4,7 @@ import { AppModule } from '../src/app.module';
 import { signInitData } from '../src/auth';
 import { createHttpAdapter } from '../src/http-adapter';
 import { PrismaService } from '../src/prisma';
-import { ANTHROPIC_CLIENT } from '../src/receipts';
+import { ANTHROPIC_CLIENT, ReceiptImageStore } from '../src/receipts';
 import { TELEGRAM_API } from '../src/telegram';
 
 const BOT_TOKEN = '123456:TEST-api-token';
@@ -124,6 +124,7 @@ describe('HTTP API Mini App (PostgreSQL + фейковый Bot API)', () => {
       serviceFeePercent: 15,
       receiptTotal: 65_550,
       warnings: [],
+      imageId: expect.any(String),
     });
     const sent = claudeCreate.mock.calls[0][0].messages[0].content[0].source;
     expect(sent).toEqual({ type: 'base64', media_type: 'image/jpeg', data: image });
@@ -368,6 +369,85 @@ describe('HTTP API Mini App (PostgreSQL + фейковый Bot API)', () => {
     // Плательщик может снять ошибочную отметку.
     await call('PUT', `/api/bills/${billId}/payments/${bek}`, auth(ALI), { status: 'PENDING' });
     expect((await call('GET', '/api/debts', auth(BEK))).json().myDebts[0].status).toBe('PENDING');
+  });
+
+  it('фото чека: сохраняется при распознавании, прикрепляется к чеку, видно участникам, удаляется по сроку', async () => {
+    claudeCreate.mockResolvedValue({
+      model: 'claude-opus-5-5',
+      stop_reason: 'end_turn',
+      stop_details: null,
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify({
+            is_receipt: true,
+            items: [{ name: 'Плов', quantity: 1, total_price: 40000 }],
+            service_fee_percent: 0,
+            service_fee_amount: 0,
+            total: 40000,
+            notes: '',
+          }),
+        },
+      ],
+      usage: { input_tokens: 1, output_tokens: 1 },
+    });
+    const bek = (await call('GET', '/api/me', auth(BEK, groupId))).json().user.id;
+    const ali = (await call('GET', '/api/me', auth(ALI, groupId))).json().user.id;
+    const photo = Buffer.from('фото чека — тестовые байты, не настоящий JPEG');
+    const recognized = await call('POST', `/api/groups/${groupId}/receipts/recognize`, auth(BEK), {
+      mediaType: 'image/jpeg',
+      image: photo.toString('base64'),
+    });
+    const { imageId } = recognized.json();
+    expect(imageId).toEqual(expect.any(String));
+
+    const bill = (receiptImageId: string, who: typeof BEK, payer: string) =>
+      call('POST', `/api/groups/${groupId}/bills`, auth(who), {
+        receiptImageId,
+        payer: { userId: payer },
+        payerCard: { number: '9860111122223333' },
+        serviceFeePercent: 0,
+        items: [{ name: 'Плов', totalPrice: 40_000, shares: [{ participant: ali }, { participant: bek }] }],
+      });
+    // Чужое фото к своему чеку не прикрепить.
+    const foreign = (await bill(imageId, ALI, ali)).json().billId;
+    expect((await call('GET', `/api/bills/${foreign}`, auth(ALI))).json().hasReceiptImage).toBe(false);
+    expect((await call('GET', `/api/bills/${foreign}/receipt-image`, auth(ALI))).statusCode).toBe(404);
+
+    const billId = (await bill(imageId, BEK, bek)).json().billId;
+    expect((await call('GET', `/api/bills/${billId}`, auth(ALI))).json().hasReceiptImage).toBe(true);
+    const image = await call('GET', `/api/bills/${billId}/receipt-image`, auth(ALI));
+    expect(image.statusCode).toBe(200);
+    expect(image.headers['content-type']).toBe('image/jpeg');
+    expect(image.rawPayload.equals(photo)).toBe(true);
+    expect((await call('GET', `/api/bills/${billId}/receipt-image`, auth(STRANGER))).statusCode).toBe(403);
+
+    // Свежее прикреплённое фото уборка не трогает; через 91 день — удаляет и отвязывает.
+    const store = app.get(ReceiptImageStore);
+    await store.cleanup();
+    expect((await call('GET', `/api/bills/${billId}/receipt-image`, auth(ALI))).statusCode).toBe(200);
+    await store.cleanup(new Date(Date.now() + 91 * 24 * 60 * 60 * 1000));
+    expect((await call('GET', `/api/bills/${billId}`, auth(ALI))).json().hasReceiptImage).toBe(false);
+    expect((await call('GET', `/api/bills/${billId}/receipt-image`, auth(ALI))).statusCode).toBe(404);
+  });
+
+  it('подсказки блюд: названия и последняя цена из чеков группы, частые — первыми', async () => {
+    const { ali } = await createLunch();
+    await call('POST', `/api/groups/${groupId}/bills`, auth(ALI), {
+      payer: { userId: ali },
+      serviceFeePercent: 0,
+      items: [
+        { name: 'хаш', quantity: 2, totalPrice: 100_000, shares: [{ participant: ali }] },
+        { name: 'Сок', quantity: 3, totalPrice: 10_000, shares: [{ participant: ali }] },
+      ],
+    });
+    const { dishes } = (await call('GET', `/api/groups/${groupId}/dishes`, auth(ALI))).json();
+    // «Хаш» заказывали дважды: имя и цена за штуку — из последнего чека.
+    expect(dishes[0]).toEqual({ name: 'хаш', price: 50_000, count: 2 });
+    expect(dishes).toContainEqual({ name: 'Лагман', price: 42_000, count: 1 });
+    // 10 000 на 3 не делится — цену за штуку не подсказываем.
+    expect(dishes).toContainEqual({ name: 'Сок', price: null, count: 1 });
+    expect((await call('GET', `/api/groups/${groupId}/dishes`, auth(STRANGER))).statusCode).toBe(403);
   });
 
   it('«Hammasini to‘ladim»: все долги одному человеку разом, встречный долг зачитывается', async () => {

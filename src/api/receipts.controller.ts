@@ -1,12 +1,17 @@
 import {
   Body,
   Controller,
+  Get,
   HttpCode,
   HttpException,
   HttpStatus,
+  Logger,
+  NotFoundException,
   Param,
+  ParseUUIDPipe,
   Post,
   ServiceUnavailableException,
+  StreamableFile,
   UnprocessableEntityException,
   UseGuards,
 } from '@nestjs/common';
@@ -14,7 +19,13 @@ import { z } from 'zod';
 import { AuthUser, CurrentUser, TelegramAuthGuard } from '../auth';
 import { GroupAccessService } from '../groups';
 import { localizedError } from '../i18n';
-import { ReceiptRecognitionError, ReceiptRecognitionService, RecognitionRateLimiter } from '../receipts';
+import { PrismaService } from '../prisma';
+import {
+  ReceiptImageStore,
+  ReceiptRecognitionError,
+  ReceiptRecognitionService,
+  RecognitionRateLimiter,
+} from '../receipts';
 import { ZodPipe } from './schemas';
 
 /** Фото до сжатия в Mini App может быть больше, но Claude принимает изображение до 5 МБ (Gemini — больше). */
@@ -30,15 +41,20 @@ type RecognizeBody = z.infer<typeof recognizeSchema>;
 @Controller('api')
 @UseGuards(TelegramAuthGuard)
 export class ReceiptsController {
+  private readonly logger = new Logger(ReceiptsController.name);
+
   constructor(
+    private readonly prisma: PrismaService,
     private readonly access: GroupAccessService,
     private readonly recognition: ReceiptRecognitionService,
     private readonly limiter: RecognitionRateLimiter,
+    private readonly images: ReceiptImageStore,
   ) {}
 
   /**
-   * Распознать фото чека и вернуть позиции для формы. Ничего не сохраняет:
-   * пользователь проверяет результат и сам подтверждает чек.
+   * Распознать фото чека и вернуть позиции для формы. Чек не создаётся:
+   * пользователь проверяет результат и сам подтверждает его. Само фото
+   * сохраняется (imageId) — Mini App прикрепит его к чеку при создании.
    */
   @Post('groups/:groupId/receipts/recognize')
   @HttpCode(200)
@@ -57,7 +73,13 @@ export class ReceiptsController {
     if (image.length > MAX_IMAGE_BYTES) throw new UnprocessableEntityException(localizedError('IMAGE_TOO_LARGE'));
 
     try {
-      return await this.recognition.recognize(image, body.mediaType, auth.language);
+      const recognized = await this.recognition.recognize(image, body.mediaType, auth.language);
+      // Снимок сохраняется, чтобы показать его в деталях чека; не вышло — чек читается и без него.
+      const imageId = await this.images.save(auth.userId, image, body.mediaType).catch((error: unknown) => {
+        this.logger.warn(`Фото чека не сохранено: ${String(error)}`);
+        return null;
+      });
+      return { ...recognized, imageId };
     } catch (error) {
       if (error instanceof ReceiptRecognitionError) {
         const errorBody = error.code ? localizedError(error.code) : error.message;
@@ -66,5 +88,19 @@ export class ReceiptsController {
       }
       throw error;
     }
+  }
+
+  /** Фото чека для «Chek tafsiloti» — только участникам группы, где чек создан. */
+  @Get('bills/:billId/receipt-image')
+  async receiptImage(@CurrentUser() auth: AuthUser, @Param('billId', ParseUUIDPipe) billId: string): Promise<StreamableFile> {
+    const bill = await this.prisma.bill.findUnique({
+      where: { id: billId },
+      select: { groupId: true, receiptImageUrl: true },
+    });
+    if (!bill) throw new NotFoundException(localizedError('BILL_NOT_FOUND'));
+    await this.access.assertMember(bill.groupId, auth);
+    const image = bill.receiptImageUrl ? await this.images.read(bill.receiptImageUrl) : null;
+    if (!image) throw new NotFoundException(localizedError('RECEIPT_IMAGE_GONE'));
+    return new StreamableFile(image.data, { type: image.mediaType });
   }
 }

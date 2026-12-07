@@ -136,7 +136,15 @@ export class BillsService {
 
       await tx.billItem.deleteMany({ where: { billId } });
       await tx.billPayment.deleteMany({ where: { billId } });
-      await tx.bill.update({ where: { id: billId }, data: { ...this.billData(full, split, people), editedAt: new Date() } });
+      await tx.bill.update({
+        where: { id: billId },
+        data: {
+          ...this.billData(full, split, people),
+          editedAt: new Date(),
+          // Фото чека остаётся прежним, если при правке не сканировали новое.
+          ...(full.receiptImageUrl ? { receiptImageUrl: full.receiptImageUrl } : {}),
+        },
+      });
       await this.writeContent(tx, billId, full, split, people, paidBefore);
       return { billId, split, userIdByParticipant: people.userIdByParticipant, duplicate: false };
     });

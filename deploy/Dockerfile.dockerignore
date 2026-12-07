@@ -8,3 +8,4 @@
 **/*.log
 **/coverage
 lunch-splitter-backend/deploy/backups
+lunch-splitter-backend/data

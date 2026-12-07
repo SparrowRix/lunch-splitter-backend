@@ -34,7 +34,7 @@ import {
 import { GroupAccessService, GroupsService, isUuid } from '../groups';
 import { Lang, localizedError, texts } from '../i18n';
 import { PrismaService } from '../prisma';
-import { ReceiptRecognitionService } from '../receipts';
+import { ReceiptImageStore, ReceiptRecognitionService } from '../receipts';
 import { BillPublisherService } from '../telegram';
 import {
   BillCalculationBody,
@@ -66,6 +66,7 @@ export class ApiController {
     private readonly history: GroupHistoryService,
     private readonly publisher: BillPublisherService,
     private readonly recognition: ReceiptRecognitionService,
+    private readonly images: ReceiptImageStore,
   ) {}
 
   /** Кто я, мои группы и группа, из которой открыто приложение. */
@@ -161,6 +162,7 @@ export class ApiController {
       ...body,
       groupId: group.id,
       createdByUserId: auth.userId,
+      receiptImageUrl: await this.receiptImage(auth, body),
     });
     if (duplicate) {
       // Повтор того же запроса: чек уже есть, второй раз в группу не отправляем.
@@ -181,7 +183,11 @@ export class ApiController {
     @Body(new ZodPipe(createBillSchema)) body: CreateBillBody,
   ) {
     await this.access.assertMember(await this.history.billGroupId(billId), auth);
-    const { split } = await this.bills.updateBill(billId, { ...body, clientRequestId: undefined }, auth.userId);
+    const { split } = await this.bills.updateBill(
+      billId,
+      { ...body, clientRequestId: undefined, receiptImageUrl: await this.receiptImage(auth, body) },
+      auth.userId,
+    );
     return { billId, totalAmount: split.totalAmount, ...(await this.publishOutcome(billId, this.publisher.republish(billId))) };
   }
 
@@ -196,6 +202,19 @@ export class ApiController {
         .catch((error) => this.logger.warn(`Чек ${billId} удалён, но сообщение в группе осталось: ${String(error)}`));
     }
     return { deleted: true };
+  }
+
+  /** Имя файла фото чека, если человек сам загрузил его при распознавании. */
+  private async receiptImage(auth: AuthUser, body: CreateBillBody): Promise<string | undefined> {
+    if (!body.receiptImageId) return undefined;
+    return (await this.images.claim(auth.userId, body.receiptImageId)) ?? undefined;
+  }
+
+  /** Блюда прошлых чеков группы — подсказки названия и цены в форме чека. */
+  @Get('groups/:groupId/dishes')
+  async dishes(@CurrentUser() auth: AuthUser, @Param('groupId') groupId: string) {
+    const group = await this.access.assertMember(groupId, auth);
+    return { dishes: await this.history.dishSuggestions(group.id) };
   }
 
   /** Долго ждать Telegram в Mini App не заставляем: отправка продолжится в фоне. */

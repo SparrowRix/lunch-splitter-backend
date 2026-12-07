@@ -34,6 +34,10 @@ services:
       DATABASE_URL: postgresql://lunch:${POSTGRES_PASSWORD}@postgres:5432/lunch_splitter
       WEBAPP_DIST: /app/webapp
       CORS_ORIGINS: ''
+      RECEIPT_IMAGES_DIR: /app/data/receipts
+    volumes:
+      # Фото чеков (хранятся RECEIPT_IMAGE_DAYS дней); в копии базы не входят.
+      - receipts:/app/data/receipts
     depends_on:
       postgres:
         condition: service_healthy
@@ -88,5 +92,6 @@ services:
 
 volumes:
   pg-data:
+  receipts:
   caddy-data:
   caddy-config:
