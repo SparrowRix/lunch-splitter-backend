@@ -16,6 +16,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { z } from 'zod';
+import { AdminNotifier } from '../admin';
 import { AuthUser, CurrentUser, TelegramAuthGuard } from '../auth';
 import { GroupAccessService } from '../groups';
 import { localizedError } from '../i18n';
@@ -49,6 +50,7 @@ export class ReceiptsController {
     private readonly recognition: ReceiptRecognitionService,
     private readonly limiter: RecognitionRateLimiter,
     private readonly images: ReceiptImageStore,
+    private readonly notifier: AdminNotifier,
   ) {}
 
   /**
@@ -83,7 +85,14 @@ export class ReceiptsController {
     } catch (error) {
       if (error instanceof ReceiptRecognitionError) {
         const errorBody = error.code ? localizedError(error.code) : error.message;
-        if (error.reason === 'unavailable') throw new ServiceUnavailableException(errorBody);
+        if (error.reason === 'unavailable') {
+          // Кончился лимит, неверный ключ, сервис лежит — владельцу стоит знать.
+          void this.notifier.notify(
+            `recognition:${error.code ?? 'unavailable'}`,
+            `Распознавание чеков недоступно${error.code ? ` (${error.code})` : ''}:\n${error.message}`,
+          );
+          throw new ServiceUnavailableException(errorBody);
+        }
         throw new UnprocessableEntityException(errorBody);
       }
       throw error;

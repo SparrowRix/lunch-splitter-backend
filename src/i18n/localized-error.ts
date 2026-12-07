@@ -1,5 +1,6 @@
-import { ArgumentsHost, Catch, HttpException } from '@nestjs/common';
+import { ArgumentsHost, Catch, HttpException, Inject, Optional } from '@nestjs/common';
 import { BaseExceptionFilter } from '@nestjs/core';
+import { AdminNotifier, describe } from '../admin/admin-notifier.service';
 import { DEFAULT_LANG, Lang } from './lang';
 import { ERROR_CODES, ErrorCode, ErrorParams, errorText } from './texts';
 
@@ -32,9 +33,24 @@ function isLocalizedBody(body: unknown): body is LocalizedErrorBody {
  * Отдаёт ошибки с кодом на языке пользователя (язык кладёт в запрос
  * TelegramAuthGuard). Остальные исключения обрабатываются как обычно.
  */
-@Catch(HttpException)
+@Catch()
 export class LocalizedExceptionFilter extends BaseExceptionFilter {
-  override catch(exception: HttpException, host: ArgumentsHost): void {
+  // Свойством, а не через конструктор: у BaseExceptionFilter он свой.
+  @Optional()
+  @Inject(AdminNotifier)
+  private readonly notifier?: AdminNotifier;
+
+  override catch(exception: unknown, host: ArgumentsHost): void {
+    if (!(exception instanceof HttpException) || exception.getStatus() >= 500) {
+      // Ошибка сервера: пользователь увидит 500, владелец — что и где сломалось.
+      // 503 от распознавания чеков сюда не входит — о нём сообщает контроллер.
+      if (!(exception instanceof HttpException && exception.getStatus() === 503)) {
+        const request = host.switchToHttp().getRequest<{ method?: string; url?: string }>();
+        const where = `${request.method ?? ''} ${(request.url ?? '').split('?')[0]}`.trim();
+        void this.notifier?.notify(`error:${where}`, `Ошибка сервера: ${where}\n\n${describe(exception)}`);
+      }
+      return super.catch(exception, host);
+    }
     const body = exception.getResponse();
     if (!isLocalizedBody(body)) return super.catch(exception, host);
 

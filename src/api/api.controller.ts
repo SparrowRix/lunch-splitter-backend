@@ -17,6 +17,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { BillPaymentStatus } from '@prisma/client';
+import { AdminNotifier } from '../admin';
 import { AuthUser, CurrentUser, TelegramAuthGuard } from '../auth';
 import {
   BillPaymentsService,
@@ -71,6 +72,7 @@ export class ApiController {
     private readonly recognition: ReceiptRecognitionService,
     private readonly images: ReceiptImageStore,
     private readonly reports: GroupReportService,
+    private readonly notifier: AdminNotifier,
   ) {}
 
   /** Кто я, мои группы и группа, из которой открыто приложение. */
@@ -268,6 +270,7 @@ export class ApiController {
       () => ({ published: true as const }),
       (error: unknown) => {
         this.logger.warn(`Чек ${billId} сохранён, но не отправлен в группу: ${String(error)}`);
+        void this.notifier.notify('publish', `Чек сохранён, но не отправлен в группу:\n${errorMessage(error)}`);
         return { published: false as const, publishError: errorMessage(error) };
       },
     );

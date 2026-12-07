@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
+import { AdminModule } from './admin';
 import { ApiModule } from './api';
 import { BillsModule } from './bills';
 import { GroupsModule } from './groups';
@@ -11,6 +12,7 @@ import { TelegramCoreModule, TelegramModule } from './telegram';
     ConfigModule.forRoot({ isGlobal: true }),
     PrismaModule,
     TelegramCoreModule,
+    AdminModule,
     BillsModule,
     GroupsModule,
     TelegramModule,

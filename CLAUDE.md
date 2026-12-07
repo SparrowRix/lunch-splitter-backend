@@ -172,7 +172,18 @@ Mini App в один образ (контекст — родительская �
 исключения — `Dockerfile.dockerignore`), `docker-compose.prod.yml` — postgres + app +
 Caddy (HTTPS для `DOMAIN`) + служба `backup` (`backup-loop.sh`: pg_dump каждую ночь в
 `deploy/backups/`, при `BACKUP_CHAT_ID` — копия этому человеку в Telegram), `backup.sh` —
-копия вручную перед обновлением. Миграции применяются при
+копия вручную перед обновлением. Образ многоэтапный: в итоговый попадают только
+зависимости для работы (`pnpm install --prod`), `dist`, миграции и Mini App — без
+TypeScript, Jest, pnpm и **без Prisma CLI** (он с зависимостями ~250 МБ). Поэтому:
+миграции при запуске применяет `dist/prisma/migrate.js` (`src/prisma/migrate.ts` — та же
+таблица `_prisma_migrations` и та же контрольная сумма, что у Prisma; новые миграции
+по-прежнему пишутся и проверяются через Prisma локально); `.pnpmfile.cjs` снимает с
+`@prisma/client` peer-зависимости `prisma` и `typescript`, иначе `--prod` тянет их в образ;
+сгенерированный клиент копируется из этапа сборки.
+**Уведомления владельцу** (`src/admin`, `AdminNotifier`): бот пишет в личку `ADMIN_CHAT_ID`
+(иначе `BACKUP_CHAT_ID`), если приложение упало и перезапустилось (файл-метка `data/.running`),
+запрос завершился ошибкой 500, распознавание чеков недоступно или чек не ушёл в группу;
+одно и то же событие — не чаще раза в 6 часов. Миграции применяются при
 старте контейнера. Пошагово — `deploy/DEPLOY.md`. Образ на Debian slim (glibc для
 `@napi-rs/canvas`), с `openssl` для движка миграций Prisma.
 

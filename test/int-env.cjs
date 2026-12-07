@@ -21,6 +21,10 @@ process.env.ANTHROPIC_API_KEY = '';
 process.env.GEMINI_API_KEY = '';
 process.env.RECEIPT_PROVIDER = '';
 
+// Уведомления владельцу в тестах никому не шлём.
+process.env.ADMIN_CHAT_ID = '';
+process.env.BACKUP_CHAT_ID = '';
+
 // Фото чеков — во временную папку, а не в data/ проекта.
 process.env.RECEIPT_IMAGES_DIR = require('node:path').join(require('node:os').tmpdir(), 'lunch-splitter-test-receipts');
 
