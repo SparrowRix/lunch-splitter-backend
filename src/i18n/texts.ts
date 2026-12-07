@@ -90,6 +90,8 @@ export interface Texts {
     guest: string;
     /** «farq +2 300» — рядом с оплатившим, чья сумма изменилась после правки. */
     difference: string;
+    /** «Kiritdi: Jovid» — кто внёс чек, если не плательщик. */
+    createdBy: string;
     allPaid: string;
     paidProgress: (paid: number, count: number) => string;
     paidSummary: (count: number) => string;
@@ -186,6 +188,7 @@ const uz: Texts = {
     edited: 'o‘zgartirildi',
     guest: 'mehmon',
     difference: 'farq',
+    createdBy: 'Kiritdi',
     allPaid: '🎉 Hamma to‘ladi!',
     paidProgress: (paid, count) => `To‘ladi: ${paid}/${count}. Pulni o‘tkazgach, «To‘ladim» tugmasini bosing.`,
     paidSummary: (count) => `✅ To‘lagan: ${count} kishi`,
@@ -310,6 +313,7 @@ const ru: Texts = {
     edited: 'изменён',
     guest: 'гость',
     difference: 'разница',
+    createdBy: 'Внёс',
     allPaid: '🎉 Все оплатили!',
     paidProgress: (paid, count) => `Оплатили: ${paid}/${count}. После перевода нажмите «Оплатил».`,
     paidSummary: (count) => `✅ Оплатили: ${count} чел.`,
@@ -434,6 +438,7 @@ const en: Texts = {
     edited: 'edited',
     guest: 'guest',
     difference: 'difference',
+    createdBy: 'Entered by',
     allPaid: '🎉 Everyone has paid!',
     paidProgress: (paid, count) => `Paid: ${paid}/${count}. After the transfer, tap “I paid”.`,
     paidSummary: (count) => `✅ Paid: ${count}`,

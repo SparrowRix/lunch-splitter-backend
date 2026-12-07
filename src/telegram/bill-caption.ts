@@ -46,6 +46,8 @@ export function buildBillCaption(view: BillView): string {
     `🍽 <b>${t.title}</b> · ${formatDate(view.createdAt)}${view.editedAt ? ` · ✏️ ${t.edited}` : ''}`,
     `💳 <b>${escapeHtml(view.payerName)}</b>${view.payerCardNumber ? `: ${formatCardNumber(view.payerCardNumber)}` : ''}`,
     `${t.total}: <b>${formatMoney(view.totalAmount)} ${all.currency}</b>`,
+    // Чек внёс не плательщик — группа видит, кто именно.
+    ...(view.createdByName ? [`✍️ ${t.createdBy}: ${escapeHtml(view.createdByName)}`] : []),
   ].join('\n');
   // Оплатил до правки чека, а сумма изменилась: рядом — сколько доплатить (+) или вернуть (−).
   const line = (p: BillView['participants'][number]) =>

@@ -44,6 +44,9 @@ export interface BillDetails {
   totalAmount: number;
   payerId: string;
   editedAt: Date | null;
+  /** Кто внёс чек в приложение (текущее имя); null — у старых чеков автор не записан. */
+  createdByName: string | null;
+  isMeCreator: boolean;
   /** Править чек могут тот, кто его создал, и плательщик — пока чек не закрыт (не все вернули). */
   canEdit: boolean;
   /** Удалить — они же и только пока никто из должников не оплатил. */
@@ -151,6 +154,9 @@ export class GroupHistoryService {
         dishesByUser.set(share.userId, [...(dishesByUser.get(share.userId) ?? []), label]);
       }
     }
+    const creator = bill.createdByUserId
+      ? await this.prisma.user.findUnique({ where: { id: bill.createdByUserId }, select: { fullName: true } })
+      : null;
     const mine = bill.createdByUserId === userId || bill.payerId === userId;
     const state = billEditState(bill.payments, bill.payerId);
     // Порядок: плательщик, потом должники — сначала кто ещё не вернул.
@@ -177,6 +183,8 @@ export class GroupHistoryService {
       totalAmount: bill.totalAmount,
       payerId: bill.payerId,
       editedAt: bill.editedAt,
+      createdByName: creator?.fullName ?? null,
+      isMeCreator: bill.createdByUserId === userId,
       canEdit: mine && !state.closed,
       canDelete: mine && !state.anyonePaid,
       hasReceiptImage: bill.receiptImageUrl !== null,

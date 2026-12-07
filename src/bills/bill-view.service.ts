@@ -36,6 +36,8 @@ export interface BillView {
   threadId: number | null;
   summaryMessageId: number | null;
   payerName: string;
+  /** Кто внёс чек, если это не сам плательщик: в подписи в группе — «Kiritdi: …». */
+  createdByName?: string | null;
   payerCardNumber: string | null;
   payerCardHolder: string | null;
   payerCardBank: string | null;
@@ -61,6 +63,10 @@ export class BillViewService {
     });
     if (!bill) throw new NotFoundException('Чек не найден');
     const groupLang = resolveLang(bill.group.language);
+    const creator =
+      bill.createdByUserId && bill.createdByUserId !== bill.payerId
+        ? await this.prisma.user.findUnique({ where: { id: bill.createdByUserId }, select: { fullName: true } })
+        : null;
 
     const dishesByUser = new Map<string, DishShare[]>();
     for (const item of bill.items) {
@@ -87,6 +93,7 @@ export class BillViewService {
       threadId: bill.threadId,
       summaryMessageId: bill.summaryMessageId,
       payerName: bill.payerName,
+      createdByName: creator?.fullName ?? null,
       payerCardNumber: decryptCardNumber(bill.payerCardNumber),
       payerCardHolder: bill.payerCardHolder,
       payerCardBank: bill.payerCardBank,

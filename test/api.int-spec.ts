@@ -293,6 +293,8 @@ describe('HTTP API Mini App (PostgreSQL + фейковый Bot API)', () => {
     expect(response.statusCode).toBe(201);
     const bill = await prisma.bill.findUniqueOrThrow({ where: { id: response.json().billId }, include: { payments: true } });
     expect(bill.payerName).toBe('Kassir');
+    // Чек внёс не плательщик — в подписи в группе видно, кто.
+    expect(api.sendPhoto.mock.calls[0][2].caption).toContain('✍️ Kiritdi: Ali Valiyev');
     expect(bill.payments.find((p) => p.userId === bill.payerId)?.status).toBe('PAID');
     expect(await prisma.user.count({ where: { fullName: 'Kassir' } })).toBe(1);
   });
@@ -483,6 +485,8 @@ describe('HTTP API Mini App (PostgreSQL + фейковый Bot API)', () => {
       items: [{ name: 'Плов', totalPrice: 20_000, shares: [{ participant: ali }] }],
     });
     expect(second.statusCode).toBe(201); // Али должен Беку 20 000
+    // Чек внёс сам плательщик — в подписи в группе автора отдельно не пишем.
+    expect(api.sendPhoto.mock.calls[1][2].caption).not.toContain('Kiritdi');
 
     const debts = (await call('GET', '/api/debts', auth(BEK))).json();
     expect(debts.myDebts[0]).toMatchObject({ payerId: ali, groupId });
@@ -509,7 +513,7 @@ describe('HTTP API Mini App (PostgreSQL + фейковый Bot API)', () => {
     const { response, ali, bek } = await createLunch();
     const billId = response.json().billId;
     const before = (await call('GET', `/api/bills/${billId}`, auth(ALI))).json();
-    expect(before).toMatchObject({ canEdit: true, payerId: ali, editedAt: null });
+    expect(before).toMatchObject({ canEdit: true, payerId: ali, editedAt: null, createdByName: 'Ali Valiyev', isMeCreator: true });
     expect(before.items[2].shares).toHaveLength(3);
     const timur = before.participants.find((p: { name: string }) => p.name === 'Timur').userId;
     expect((await call('GET', `/api/bills/${billId}`, auth(BEK))).json().canEdit).toBe(false);
