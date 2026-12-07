@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { BillPaymentStatus } from '@prisma/client';
 import { PrismaService } from '../prisma';
+import { decryptCardNumber } from './card-vault';
 import { shareLabel } from './bill-view.service';
 
 export const RECENT_BILLS_DEFAULT = 20;
@@ -148,7 +149,7 @@ export class GroupHistoryService {
       createdAt: bill.createdAt,
       payerName: bill.payerName,
       isMePayer: bill.payerId === userId,
-      payerCardNumber: bill.payerCardNumber,
+      payerCardNumber: decryptCardNumber(bill.payerCardNumber),
       payerCardHolder: bill.payerCardHolder,
       payerCardBank: bill.payerCardBank,
       subtotal: bill.subtotal,

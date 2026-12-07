@@ -1,12 +1,13 @@
 import { BadRequestException } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
-import { BillsModule, BillsService } from '../src/bills';
+import { BillsModule, BillsService, CardEncryptionService, cardNumberHash, decryptCardNumber } from '../src/bills';
 import { PrismaModule, PrismaService } from '../src/prisma';
 
 describe('BillsService (PostgreSQL)', () => {
   let prisma: PrismaService;
   let bills: BillsService;
+  let encryption: CardEncryptionService;
   let close: () => Promise<void>;
 
   beforeAll(async () => {
@@ -16,6 +17,7 @@ describe('BillsService (PostgreSQL)', () => {
     await moduleRef.init();
     prisma = moduleRef.get(PrismaService);
     bills = moduleRef.get(BillsService);
+    encryption = moduleRef.get(CardEncryptionService);
     close = () => moduleRef.close();
   });
 
@@ -70,11 +72,13 @@ describe('BillsService (PostgreSQL)', () => {
       threadId: 42,
       payerId: ali.id,
       payerName: 'Али',
-      payerCardNumber: '8600123456789012',
       subtotal: 201_000,
       serviceFeeAmount: 30_150,
       totalAmount: 231_150,
     });
+    // Номер карты в базе зашифрован; открытого номера там нет.
+    expect(bill.payerCardNumber).toMatch(/^enc:v1:/);
+    expect(decryptCardNumber(bill.payerCardNumber)).toBe('8600123456789012');
     expect(bill.serviceFeePercent.toString()).toBe('15');
     expect(bill.items.map((i) => i.name)).toEqual(['Чай с лимоном', 'Хаш', 'Уйгурский лагман', 'Норын']);
     for (const item of bill.items) {
@@ -97,9 +101,55 @@ describe('BillsService (PostgreSQL)', () => {
     expect(guestMembership.isGroupMember).toBe(false);
 
     // Карта сохранена в списке карт плательщика.
-    expect(await prisma.userCard.findMany({ where: { userId: ali.id } })).toEqual([
-      expect.objectContaining({ number: '8600123456789012', holder: 'ALI V', bank: 'Kapitalbank' }),
-    ]);
+    const savedCards = await prisma.userCard.findMany({ where: { userId: ali.id } });
+    expect(savedCards).toEqual([expect.objectContaining({ holder: 'ALI V', bank: 'Kapitalbank' })]);
+    expect(savedCards[0].number).toMatch(/^enc:v1:/);
+    expect(decryptCardNumber(savedCards[0].number)).toBe('8600123456789012');
+    expect(savedCards[0].numberHash).toBe(cardNumberHash('8600123456789012'));
+  });
+
+  it('при запуске шифрует номера, записанные открытым текстом; повторный запуск ничего не меняет', async () => {
+    const { group, ali } = await seedGroup();
+    const card = await prisma.userCard.create({ data: { userId: ali.id, number: '8600123456789012', isPrimary: true } });
+    const bill = await prisma.bill.create({
+      data: {
+        groupId: group.id,
+        payerId: ali.id,
+        payerName: 'Али',
+        payerCardNumber: '8600123456789012',
+        subtotal: 0,
+        serviceFeePercent: 0,
+        serviceFeeAmount: 0,
+        totalAmount: 0,
+      },
+    });
+    const withoutCard = await prisma.bill.create({
+      data: { groupId: group.id, payerId: ali.id, payerName: 'Али', subtotal: 0, serviceFeePercent: 0, serviceFeeAmount: 0, totalAmount: 0 },
+    });
+
+    expect(await encryption.encryptPlainNumbers()).toEqual({ cards: 1, bills: 1 });
+
+    const storedCard = await prisma.userCard.findUniqueOrThrow({ where: { id: card.id } });
+    expect(storedCard.number).toMatch(/^enc:v1:/);
+    expect(decryptCardNumber(storedCard.number)).toBe('8600123456789012');
+    expect(storedCard.numberHash).toBe(cardNumberHash('8600123456789012'));
+    const storedBill = await prisma.bill.findUniqueOrThrow({ where: { id: bill.id } });
+    expect(storedBill.payerCardNumber).toMatch(/^enc:v1:/);
+    expect(decryptCardNumber(storedBill.payerCardNumber)).toBe('8600123456789012');
+    expect((await prisma.bill.findUniqueOrThrow({ where: { id: withoutCard.id } })).payerCardNumber).toBeNull();
+
+    expect(await encryption.encryptPlainNumbers()).toEqual({ cards: 0, bills: 0 });
+    expect((await prisma.userCard.findUniqueOrThrow({ where: { id: card.id } })).number).toBe(storedCard.number);
+
+    // Старая карта находится по хешу: чек с тем же номером не создаёт вторую.
+    await bills.createBill({
+      groupId: group.id,
+      payer: { userId: ali.id },
+      payerCard: { number: '8600 1234 5678 9012' },
+      serviceFeePercent: 0,
+      items: [{ name: 'Чай', totalPrice: 5_000, shares: [{ participant: ali.id }] }],
+    });
+    expect(await prisma.userCard.count({ where: { userId: ali.id } })).toBe(1);
   });
 
   it('у плательщика несколько карт: новая добавляется, повторная поднимается наверх', async () => {
@@ -117,17 +167,18 @@ describe('BillsService (PostgreSQL)', () => {
     await create('8600123456789012');
 
     const cards = await prisma.userCard.findMany({ where: { userId: ali.id }, orderBy: { lastUsedAt: 'desc' } });
-    expect(cards.map((c) => c.number)).toEqual(['8600123456789012', '9860123456789012']);
+    expect(cards.map((c) => decryptCardNumber(c.number))).toEqual(['8600123456789012', '9860123456789012']);
 
     // Первая карта стала основной; без карты в запросе берётся основная.
-    expect(cards.find((c) => c.isPrimary)?.number).toBe('8600123456789012');
+    expect(decryptCardNumber(cards.find((c) => c.isPrimary)!.number)).toBe('8600123456789012');
     const last = await bills.createBill({
       groupId: group.id,
       payer: { userId: ali.id },
       serviceFeePercent: 0,
       items: [{ name: 'Чай', totalPrice: 5_000, shares: [{ participant: bek.id }] }],
     });
-    expect((await prisma.bill.findUniqueOrThrow({ where: { id: last.billId } })).payerCardNumber).toBe('8600123456789012');
+    const lastBill = await prisma.bill.findUniqueOrThrow({ where: { id: last.billId } });
+    expect(decryptCardNumber(lastBill.payerCardNumber)).toBe('8600123456789012');
   });
 
   it('внешний плательщик становится гостем группы; во второй раз его карта берётся из сохранённой', async () => {
@@ -153,7 +204,7 @@ describe('BillsService (PostgreSQL)', () => {
       include: { payments: true },
     });
     expect(secondBill.payerName).toBe('Кассир Ахмад');
-    expect(secondBill.payerCardNumber).toBe('9860123456789012');
+    expect(decryptCardNumber(secondBill.payerCardNumber)).toBe('9860123456789012');
     // Плательщик не ел — строка долга только у Бека.
     expect(secondBill.payments).toHaveLength(1);
     expect(secondBill.payments[0]).toMatchObject({ userId: bek.id, amountDue: 8_800, status: 'PENDING' });

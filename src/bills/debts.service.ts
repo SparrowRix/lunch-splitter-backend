@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { BillPaymentStatus } from '@prisma/client';
 import { PrismaService } from '../prisma';
+import { decryptCardNumber } from './card-vault';
 
 /** Сколько дней показывать уже закрытые долги (для истории). */
 const PAID_HISTORY_DAYS = 30;
@@ -69,7 +70,7 @@ export class DebtsService {
       groupTitle: p.bill.group.title,
       createdAt: p.bill.createdAt,
       payerName: p.bill.payerName,
-      payerCardNumber: p.bill.payerCardNumber,
+      payerCardNumber: decryptCardNumber(p.bill.payerCardNumber),
       payerCardHolder: p.bill.payerCardHolder,
       payerCardBank: p.bill.payerCardBank,
       dishes: p.bill.items.filter((item) => item.shares.some((s) => s.userId === userId)).map((item) => item.name),

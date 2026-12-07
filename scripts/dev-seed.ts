@@ -13,6 +13,7 @@
 import 'dotenv/config';
 import { BillPaymentStatus, PrismaClient } from '@prisma/client';
 import { signInitData } from '../src/auth/init-data';
+import { cardNumberHash, encryptCardNumber } from '../src/bills/card-vault';
 import { createPgAdapter } from '../src/prisma/prisma.service';
 
 const DEMO_CHAT_ID = -1009999999999n;
@@ -49,8 +50,8 @@ async function main(): Promise<void> {
       });
       if (p.card) {
         await prisma.userCard.upsert({
-          where: { userId_number: { userId: user.id, number: p.card } },
-          create: { userId: user.id, number: p.card, bank: p.bank ?? null },
+          where: { userId_numberHash: { userId: user.id, numberHash: cardNumberHash(p.card) } },
+          create: { userId: user.id, number: encryptCardNumber(p.card), numberHash: cardNumberHash(p.card), bank: p.bank ?? null },
           update: { bank: p.bank ?? null, lastUsedAt: new Date() },
         });
       }
@@ -125,7 +126,7 @@ async function bill(
       threadId: 1,
       payerId: payer.id,
       payerName: payer.fullName,
-      payerCardNumber: payer.cardNumber,
+      payerCardNumber: payer.cardNumber ? encryptCardNumber(payer.cardNumber) : null,
       payerCardBank: payer.cardBank,
       subtotal: split.subtotal,
       serviceFeePercent: 15,

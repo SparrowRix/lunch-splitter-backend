@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { BillPaymentStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma';
+import { decryptCardNumber, encryptCardNumber } from './card-vault';
 import { CARD_ORDER, rememberUsedCard } from './cards.service';
 import { normalizeCardNumber, splitBill, SplitResult, SplitValidationError } from './domain';
 import { CardInput, CreateBillInput } from './dto';
@@ -108,7 +109,7 @@ export class BillsService {
           threadId: group.obetiThreadId,
           payerId,
           payerName: payer.fullName,
-          payerCardNumber: card.number,
+          payerCardNumber: encryptCardNumber(card.number),
           payerCardHolder: card.holder ?? null,
           payerCardBank: card.bank ?? null,
           subtotal: split.subtotal,
@@ -239,6 +240,10 @@ export class BillsService {
     if (!lastCard) {
       throw new BadRequestException('Укажите номер карты плательщика');
     }
-    return { number: lastCard.number, holder: lastCard.holder ?? undefined, bank: lastCard.bank ?? undefined };
+    return {
+      number: decryptCardNumber(lastCard.number),
+      holder: lastCard.holder ?? undefined,
+      bank: lastCard.bank ?? undefined,
+    };
   }
 }

@@ -54,8 +54,12 @@ model User {
 model UserCard {
   id         String   @id @default(uuid()) @db.Uuid
   userId     String   @map("user_id") @db.Uuid
-  // Только цифры, 16 знаков.
-  number     String   @db.VarChar(19)
+  // Номер (16 цифр) зашифрован: enc:v1:… (AES-256-GCM, ключ CARD_ENCRYPTION_KEY).
+  // Читать и писать только через src/bills/card-vault.ts.
+  number     String   @db.VarChar(255)
+  // HMAC номера — для поиска карты и уникальности. null только у строк, записанных
+  // до шифрования: их дошифровывает CardEncryptionService при запуске.
+  numberHash String?  @map("number_hash") @db.VarChar(64)
   holder     String?  @db.VarChar(255)
   bank       String?  @db.VarChar(100)
   // Основная карта; у человека не больше одной (следит CardsService).
@@ -65,7 +69,7 @@ model UserCard {
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  @@unique([userId, number])
+  @@unique([userId, numberHash])
   @@index([userId, lastUsedAt])
   @@map("user_cards")
 }
@@ -97,7 +101,8 @@ model Bill {
   payerId           String   @map("payer_id") @db.Uuid
   // Снимок данных плательщика на момент чека: изменение карты потом не меняет старые чеки.
   payerName         String   @map("payer_name") @db.VarChar(255)
-  payerCardNumber   String?  @map("payer_card_number") @db.VarChar(19)
+  // Зашифрован так же, как user_cards.number.
+  payerCardNumber   String?  @map("payer_card_number") @db.VarChar(255)
   payerCardHolder   String?  @map("payer_card_holder") @db.VarChar(255)
   payerCardBank     String?  @map("payer_card_bank") @db.VarChar(100)
   subtotal          Int

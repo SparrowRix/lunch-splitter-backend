@@ -20,3 +20,6 @@ process.env.MINI_APP_SHORT_NAME = '';
 process.env.ANTHROPIC_API_KEY = '';
 process.env.GEMINI_API_KEY = '';
 process.env.RECEIPT_PROVIDER = '';
+
+// Ключ шифрования номеров карт — тестовый, не из рабочего .env.
+process.env.CARD_ENCRYPTION_KEY = '7e'.repeat(32);

@@ -2,6 +2,8 @@ export * from './bill-payments.service';
 export * from './bill-view.service';
 export * from './bills.module';
 export * from './bills.service';
+export * from './card-encryption.service';
+export * from './card-vault';
 export * from './cards.service';
 export * from './debts.service';
 export * from './domain';

@@ -95,6 +95,7 @@ Fine-grained tokens), а не пароль от аккаунта.
 cd /opt/lunch-splitter/lunch-splitter-backend/deploy
 cp .env.prod.example .env
 openssl rand -hex 24     # это значение — в POSTGRES_PASSWORD
+openssl rand -hex 32     # а это — в CARD_ENCRYPTION_KEY
 nano .env
 ```
 
@@ -102,6 +103,9 @@ nano .env
 
 - `DOMAIN` — например `lunchbot.duckdns.org`, без `https://`;
 - `POSTGRES_PASSWORD` — значение из `openssl rand -hex 24`;
+- `CARD_ENCRYPTION_KEY` — значение из `openssl rand -hex 32`. Этим ключом зашифрованы
+  номера карт в базе. Сохраните его копию у себя (не на сервере и не рядом с
+  бэкапами): без ключа карты из базы и из бэкапа не восстановить, а менять его нельзя;
 - `BOT_TOKEN`;
 - `BOT_USERNAME` — `MySuperTelegram_bot`;
 - `MINI_APP_SHORT_NAME` — `ls_app`;

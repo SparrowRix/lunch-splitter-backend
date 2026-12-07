@@ -43,6 +43,7 @@ pnpm start:dev                  # API + бот (long polling) на :3000
 | Переменная | Зачем |
 | --- | --- |
 | `DATABASE_URL` | PostgreSQL |
+| `CARD_ENCRYPTION_KEY` | ключ шифрования номеров карт в базе (`openssl rand -hex 32`); обязателен, менять нельзя |
 | `BOT_TOKEN` | токен бота от @BotFather; пусто — бот выключен |
 | `BOT_POLLING` | `false` — не запускать long polling |
 | `OBETI_TOPIC_NAME` | тема для чеков в группе (по умолчанию `Obeti`) |

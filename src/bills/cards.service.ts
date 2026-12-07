@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma';
+import { cardNumberHash, decryptCardNumber, encryptCardNumber } from './card-vault';
 import { normalizeCardNumber } from './domain/card-number';
 import { SplitValidationError } from './domain/split-validation.error';
 
@@ -40,11 +41,13 @@ export async function rememberUsedCard(
   now: Date,
 ): Promise<void> {
   const hasPrimary = (await db.userCard.count({ where: { userId, isPrimary: true } })) > 0;
+  const numberHash = cardNumberHash(card.number);
   await db.userCard.upsert({
-    where: { userId_number: { userId, number: card.number } },
+    where: { userId_numberHash: { userId, numberHash } },
     create: {
       userId,
-      number: card.number,
+      number: encryptCardNumber(card.number),
+      numberHash,
       holder: card.holder ?? null,
       bank: card.bank ?? null,
       isPrimary: !hasPrimary,
@@ -78,8 +81,9 @@ export class CardsService {
       throw error;
     }
     await this.prisma.$transaction(async (tx) => {
-      const existing = await tx.userCard.findMany({ where: { userId }, select: { number: true, isPrimary: true } });
-      const isNew = !existing.some((c) => c.number === number);
+      const numberHash = cardNumberHash(number);
+      const existing = await tx.userCard.findMany({ where: { userId }, select: { numberHash: true, isPrimary: true } });
+      const isNew = !existing.some((c) => c.numberHash === numberHash);
       if (isNew && existing.length >= MAX_CARDS_PER_USER) {
         throw new BadRequestException(`Ko‘pi bilan ${MAX_CARDS_PER_USER} ta karta saqlash mumkin`);
       }
@@ -87,8 +91,8 @@ export class CardsService {
       if (makePrimary) await tx.userCard.updateMany({ where: { userId, isPrimary: true }, data: { isPrimary: false } });
       const details = { holder: input.holder?.trim() || null, bank: input.bank?.trim() || null };
       await tx.userCard.upsert({
-        where: { userId_number: { userId, number } },
-        create: { userId, number, ...details, isPrimary: makePrimary },
+        where: { userId_numberHash: { userId, numberHash } },
+        create: { userId, number: encryptCardNumber(number), numberHash, ...details, isPrimary: makePrimary },
         update: { ...details, ...(makePrimary ? { isPrimary: true } : {}) },
       });
     });
@@ -124,6 +128,7 @@ export class CardsService {
   }
 }
 
+/** Строка user_cards → карта для API: номер расшифровывается здесь. */
 export function toSavedCard(card: {
   id: string;
   number: string;
@@ -131,5 +136,11 @@ export function toSavedCard(card: {
   bank: string | null;
   isPrimary: boolean;
 }): SavedCard {
-  return { id: card.id, number: card.number, holder: card.holder, bank: card.bank, isPrimary: card.isPrimary };
+  return {
+    id: card.id,
+    number: decryptCardNumber(card.number),
+    holder: card.holder,
+    bank: card.bank,
+    isPrimary: card.isPrimary,
+  };
 }

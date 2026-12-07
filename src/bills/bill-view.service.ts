@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { BillPaymentStatus } from '@prisma/client';
 import { PrismaService } from '../prisma';
+import { decryptCardNumber } from './card-vault';
 
 export interface BillViewParticipant {
   userId: string;
@@ -72,7 +73,7 @@ export class BillViewService {
       threadId: bill.threadId,
       summaryMessageId: bill.summaryMessageId,
       payerName: bill.payerName,
-      payerCardNumber: bill.payerCardNumber,
+      payerCardNumber: decryptCardNumber(bill.payerCardNumber),
       payerCardHolder: bill.payerCardHolder,
       payerCardBank: bill.payerCardBank,
       subtotal: bill.subtotal,
