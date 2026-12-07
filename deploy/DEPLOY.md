@@ -146,7 +146,7 @@ docker compose -f docker-compose.prod.yml up -d --build
 docker compose -f docker-compose.prod.yml logs -f app   # выход — Ctrl+C
 ```
 
-В логах должны появиться `All migrations have been successfully applied` и
+В логах должны появиться `Применены миграции: …` (или `Новых миграций нет.`) и
 `Бот @MySuperTelegram_bot запущен`. Первая сборка на сервере идёт несколько минут.
 
 Проверка: откройте `https://<DOMAIN>/` в браузере. Должна открыться страница
