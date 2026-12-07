@@ -1,5 +1,6 @@
 import { BadRequestException, PipeTransform } from '@nestjs/common';
 import { z } from 'zod';
+import { LANGS } from '../i18n';
 
 const uuid = z.string().uuid();
 const name = z.string().trim().min(1).max(100);
@@ -48,7 +49,10 @@ export const createBillSchema = billCalculationSchema.extend({
 
 export const setPaymentStatusSchema = z.object({ status: z.enum(['PENDING', 'PAID']) });
 
-export type BillCalculationBody = z.infer<typeof billCalculationSchema>;
+export const setLanguageSchema = z.object({ language: z.enum(LANGS) });
+export type SetLanguageBody = z.infer<typeof setLanguageSchema>;
+
+export type BillCalculationBody =z.infer<typeof billCalculationSchema>;
 export type CreateBillBody = z.infer<typeof createBillSchema>;
 export type SetPaymentStatusBody = z.infer<typeof setPaymentStatusSchema>;
 

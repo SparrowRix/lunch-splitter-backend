@@ -1,6 +1,7 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
+import { DEFAULT_LANG, Lang, texts } from '../i18n';
 import { normalizeReceipt, rawReceiptSchema, RecognizedReceipt } from './receipt-normalizer';
-import { READER_ERRORS, RECEIPT_READER, ReceiptImageType, ReceiptReader, ReceiptRecognitionError } from './receipt-reader';
+import { READER_ERRORS, RECEIPT_READER, ReceiptImageType, ReceiptReader } from './receipt-reader';
 
 /**
  * Распознаёт фото чека моделью (Claude или Gemini — см. ReceiptsModule) и
@@ -17,10 +18,8 @@ export class ReceiptRecognitionService {
     return this.reader !== null;
   }
 
-  async recognize(image: Buffer, mediaType: ReceiptImageType): Promise<RecognizedReceipt> {
-    if (!this.reader) {
-      throw new ReceiptRecognitionError('Chekni o‘qish sozlanmagan', 'unavailable');
-    }
+  async recognize(image: Buffer, mediaType: ReceiptImageType, lang: Lang = DEFAULT_LANG): Promise<RecognizedReceipt> {
+    if (!this.reader) throw READER_ERRORS.off();
 
     const text = await this.reader.read(image, mediaType);
     let parsed: unknown;
@@ -36,8 +35,8 @@ export class ReceiptRecognitionService {
       throw READER_ERRORS.unparsable();
     }
 
-    const result = normalizeReceipt(raw.data);
-    if (raw.data.notes.trim()) result.warnings.push(`AI izohi: ${raw.data.notes.trim().slice(0, 300)}`);
+    const result = normalizeReceipt(raw.data, lang);
+    if (raw.data.notes.trim()) result.warnings.push(texts(lang).receipt.aiNote(raw.data.notes.trim().slice(0, 300)));
     this.logger.log(`Чек распознан (${this.reader.label}): ${result.items.length} позиций`);
     return result;
   }

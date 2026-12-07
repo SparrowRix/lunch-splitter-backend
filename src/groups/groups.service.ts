@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { Group, User } from '@prisma/client';
+import { Lang, resolveLang } from '../i18n';
 import { PrismaService } from '../prisma';
 
 export interface TelegramChat {
@@ -13,6 +14,8 @@ export interface TelegramUser {
   first_name: string;
   last_name?: string;
   username?: string;
+  /** Язык клиента Telegram; в базе не хранится — приходит с каждым апдейтом и initData. */
+  language_code?: string;
 }
 
 /**
@@ -51,6 +54,23 @@ export class GroupsService {
       create: { telegramId: BigInt(user.id), fullName, username: user.username ?? null },
       update: { fullName, username: user.username ?? null },
     });
+  }
+
+  /**
+   * Язык человека для личных сообщений бота: выбранный в Mini App, иначе язык
+   * его Telegram из апдейта, иначе узбекский.
+   */
+  async languageOf(user: Pick<TelegramUser, 'id' | 'language_code'>): Promise<Lang> {
+    const saved = await this.prisma.user.findUnique({
+      where: { telegramId: BigInt(user.id) },
+      select: { language: true },
+    });
+    return resolveLang(saved?.language, user.language_code);
+  }
+
+  /** Запоминает язык, выбранный в Mini App. */
+  async setLanguage(userId: string, language: Lang): Promise<void> {
+    await this.prisma.user.update({ where: { id: userId }, data: { language } });
   }
 
   /** Отмечает пользователя активным участником группы Telegram. */

@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { BillPaymentStatus } from '@prisma/client';
+import { DEFAULT_LANG, Lang, localizedError, texts } from '../i18n';
 import { PrismaService } from '../prisma';
 import { decryptCardNumber } from './card-vault';
 import { shareLabel } from './bill-view.service';
@@ -75,8 +76,6 @@ export interface GroupStats {
 /** Ташкент живёт по UTC+5 без перехода на летнее время. */
 const TASHKENT_OFFSET_MS = 5 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
-const WEEKDAYS = ['Ya', 'Du', 'Se', 'Ch', 'Pa', 'Ju', 'Sh'];
-const MONTHS = ['Yan', 'Fev', 'Mar', 'Apr', 'May', 'Iyn', 'Iyl', 'Avg', 'Sen', 'Okt', 'Noy', 'Dek'];
 const TOP = 5;
 
 /** История группы для Mini App: последние чеки, детали чека, статистика. */
@@ -111,11 +110,11 @@ export class GroupHistoryService {
   /** groupId чека — чтобы проверить, что спрашивает участник группы. */
   async billGroupId(billId: string): Promise<string> {
     const bill = await this.prisma.bill.findUnique({ where: { id: billId }, select: { groupId: true } });
-    if (!bill) throw new NotFoundException('Chek topilmadi');
+    if (!bill) throw new NotFoundException(localizedError('BILL_NOT_FOUND'));
     return bill.groupId;
   }
 
-  async billDetails(billId: string, userId: string): Promise<BillDetails> {
+  async billDetails(billId: string, userId: string, lang: Lang = DEFAULT_LANG): Promise<BillDetails> {
     const bill = await this.prisma.bill.findUnique({
       where: { id: billId },
       include: {
@@ -124,13 +123,13 @@ export class GroupHistoryService {
         payments: { include: { user: true } },
       },
     });
-    if (!bill) throw new NotFoundException('Chek topilmadi');
+    if (!bill) throw new NotFoundException(localizedError('BILL_NOT_FOUND'));
 
     const dishesByUser = new Map<string, string[]>();
     for (const item of bill.items) {
       const ratioSum = item.shares.reduce((acc, s) => acc + s.shareRatio, 0);
       for (const share of item.shares) {
-        const label = shareLabel(item.name, item.quantity.toNumber(), share.shareRatio, ratioSum, item.shares.length);
+        const label = shareLabel(item.name, item.quantity.toNumber(), share.shareRatio, ratioSum, item.shares.length, lang);
         dishesByUser.set(share.userId, [...(dishesByUser.get(share.userId) ?? []), label]);
       }
     }
@@ -177,8 +176,14 @@ export class GroupHistoryService {
     };
   }
 
-  async stats(groupId: string, userId: string, period: StatsPeriod, now = new Date()): Promise<GroupStats> {
-    const buckets = makeBuckets(period, now);
+  async stats(
+    groupId: string,
+    userId: string,
+    period: StatsPeriod,
+    lang: Lang = DEFAULT_LANG,
+    now = new Date(),
+  ): Promise<GroupStats> {
+    const buckets = makeBuckets(period, now, lang);
     const from = buckets[0].from;
     const createdAt = { gte: from, lte: now };
 
@@ -249,7 +254,8 @@ export class GroupHistoryService {
  * Корзины для графика по местному времени: неделя — 7 дней, месяц — 4 недели
  * по 7 дней, год — 12 календарных месяцев. Последняя корзина включает «сейчас».
  */
-export function makeBuckets(period: StatsPeriod, now: Date): { label: string; from: Date }[] {
+export function makeBuckets(period: StatsPeriod, now: Date, lang: Lang = DEFAULT_LANG): { label: string; from: Date }[] {
+  const { weekdays: WEEKDAYS, months: MONTHS } = texts(lang);
   const local = new Date(now.getTime() + TASHKENT_OFFSET_MS);
   const todayLocal = Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate());
   const toUtc = (localMs: number) => new Date(localMs - TASHKENT_OFFSET_MS);

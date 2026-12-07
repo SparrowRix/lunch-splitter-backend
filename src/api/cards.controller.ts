@@ -2,6 +2,7 @@ import { Body, Controller, Delete, Get, HttpCode, NotFoundException, Param, Pars
 import { z } from 'zod';
 import { AuthUser, CurrentUser, TelegramAuthGuard } from '../auth';
 import { CardsService, SavedCard } from '../bills';
+import { localizedError } from '../i18n';
 import { ZodPipe } from './schemas';
 
 const addCardSchema = z.object({
@@ -37,7 +38,7 @@ export class CardsController {
     @CurrentUser() auth: AuthUser,
     @Param('cardId', ParseUUIDPipe) cardId: string,
   ): Promise<{ cards: SavedCard[] }> {
-    if (!(await this.cards.setPrimary(auth.userId, cardId))) throw new NotFoundException('Karta topilmadi');
+    if (!(await this.cards.setPrimary(auth.userId, cardId))) throw new NotFoundException(localizedError('CARD_NOT_FOUND'));
     return { cards: await this.cards.list(auth.userId) };
   }
 
@@ -46,7 +47,7 @@ export class CardsController {
     @CurrentUser() auth: AuthUser,
     @Param('cardId', ParseUUIDPipe) cardId: string,
   ): Promise<{ cards: SavedCard[] }> {
-    if (!(await this.cards.remove(auth.userId, cardId))) throw new NotFoundException('Karta topilmadi');
+    if (!(await this.cards.remove(auth.userId, cardId))) throw new NotFoundException(localizedError('CARD_NOT_FOUND'));
     return { cards: await this.cards.list(auth.userId) };
   }
 }

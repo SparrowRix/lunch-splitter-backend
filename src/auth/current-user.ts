@@ -1,8 +1,11 @@
 import { createParamDecorator, ExecutionContext } from '@nestjs/common';
+import { Lang } from '../i18n';
 
 export interface AuthUser {
   userId: string;
   telegramId: number;
+  /** Язык человека: выбранный в Mini App, иначе язык Telegram, иначе узбекский. */
+  language: Lang;
   /** startapp из ссылки на Mini App (id группы), если приложение открыто из группы. */
   startParam?: string;
 }

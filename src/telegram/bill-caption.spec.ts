@@ -5,9 +5,14 @@ import {
   buildPaidReceipt,
   CAPTION_LIMIT,
   cardCopyButton,
+  CONFIRM_MESSAGES,
+  confirmMessage,
   myAmountCallbackData,
   myAmountStartPayload,
+  PAY_BUTTON_DONE,
+  PAY_BUTTON_PENDING,
   paidCallbackData,
+  payButton,
   parseMyAmountCallbackData,
   parseMyAmountStartPayload,
   parsePaidCallbackData,
@@ -19,6 +24,7 @@ const participant = (name: string, overrides: Partial<BillViewParticipant> = {})
   telegramId: 1,
   isPayer: false,
   dishes: [],
+  dishShares: [],
   itemsAmount: 50_000,
   serviceFeeAmount: 7_500,
   amountDue: 57_500,
@@ -42,6 +48,45 @@ const view = (participants: BillViewParticipant[]): BillView => ({
   serviceFeeAmount: 22_500,
   totalAmount: 172_500,
   participants,
+});
+
+const MANTI_AND_NON = [{ name: 'Manti' }, { name: 'Non', fraction: '1/3' }];
+const BILL_ID = '3f2b8c1e-5d4a-4b7e-9c1d-2a3b4c5d6e7f';
+
+describe('личные сообщения на языке человека', () => {
+  const me = participant('Bek', { status: 'PAID', amountDue: 19_167, dishShares: [{ name: 'Шашлык', pieces: 3 }] });
+  const bill = view([participant('Ali', { isPayer: true, status: 'PAID' }), me]);
+
+  it('квитанция: русский и английский', () => {
+    const ru = buildPaidReceipt(bill, me, 'ru');
+    expect(ru).toContain('✅ <b>Ваша оплата подтверждена</b>');
+    expect(ru).toContain('Кому: <b>Ali &lt;boss&gt;</b> (8600 1234 5678 9012)');
+    expect(ru).toContain('За что: обед 05.12.2026 — Шашлык 3 шт.');
+    expect(ru).toMatch(/Сколько: <b>19.167 сум<\/b>/);
+    const en = buildPaidReceipt(bill, me, 'en');
+    expect(en).toContain('For: lunch on 05.12.2026 — Шашлык 3 pcs');
+    expect(en).toMatch(/Amount: <b>19.167 UZS<\/b>/);
+    // По умолчанию — узбекский.
+    expect(buildPaidReceipt(bill, me)).toContain('Шашлык 3 dona');
+  });
+
+  it('своя сумма: текст на языке, копируются те же цифры', () => {
+    const ru = buildMyAmountMessage(bill, me, 'ru');
+    expect(ru.text).toContain('🍽 <b>Счёт за обед</b> · 05.12.2026');
+    expect(ru.text).toMatch(/Ваша доля: <b>19.167 сум<\/b>/);
+    expect(ru.amountButton.copy).toBe('19167');
+    expect(ru.amountButton.text).toMatch(/^📋 19.167 сум$/);
+    expect(buildMyAmountMessage(bill, me, 'en').text).toMatch(/Your share: <b>19.167 UZS<\/b>/);
+  });
+
+  it('кнопка «To‘ladim» и ответ на нажатие', () => {
+    expect(payButton(BILL_ID, false).text).toBe(PAY_BUTTON_PENDING);
+    expect(payButton(BILL_ID, true).text).toBe(PAY_BUTTON_DONE);
+    expect(payButton(BILL_ID, false, 'ru').text).toBe('⛔ Оплатил');
+    expect(payButton(BILL_ID, true, 'en')).toMatchObject({ text: '✅ I paid', callback_data: paidCallbackData(BILL_ID) });
+    expect(confirmMessage('CONFIRMED', 'ru')).toBe('✅ Оплата подтверждена. Спасибо!');
+    expect(confirmMessage('CONFIRMED')).toBe(CONFIRM_MESSAGES.CONFIRMED);
+  });
 });
 
 describe('buildBillCaption', () => {
@@ -105,7 +150,7 @@ describe('buildBillCaption', () => {
 
 describe('квитанция после «To‘ladim»', () => {
   it('кому, за что и сколько', () => {
-    const me = participant('Bek', { status: 'PAID', amountDue: 19_167, dishes: ['Manti', 'Non 1/3'] });
+    const me = participant('Bek', { status: 'PAID', amountDue: 19_167, dishShares: MANTI_AND_NON });
     expect(buildPaidReceipt(view([participant('Ali <boss>', { isPayer: true, status: 'PAID' }), me]), me)).toBe(
       [
         '✅ <b>To‘lovingiz tasdiqlandi</b>',
@@ -125,7 +170,7 @@ describe('кнопки копирования и «Mening summam»', () => {
   });
 
   it('личное сообщение: своя сумма и карта копируются без пробелов', () => {
-    const me = participant('Ummu', { amountDue: 34_650, dishes: ['Manti', 'Non 1/3'] });
+    const me = participant('Ummu', { amountDue: 34_650, dishShares: MANTI_AND_NON });
     const message = buildMyAmountMessage(view([participant('Ali', { isPayer: true, status: 'PAID' }), me]), me);
     expect(message.text).toContain('Sizning ulushingiz: <b>34 650 so‘m</b>');
     expect(message.text).toContain('<i>Manti, Non 1/3</i>');

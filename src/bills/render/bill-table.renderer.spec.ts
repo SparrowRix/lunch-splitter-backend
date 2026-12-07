@@ -43,6 +43,7 @@ describe('renderBillTable', () => {
       telegramId: i,
       isPayer: i === 0,
       dishes: ['Хаш', 'Чай с лимоном 1/4', 'Уйгурский лагман'],
+      dishShares: [],
       itemsAmount: 10_000,
       serviceFeeAmount: 1_500,
       amountDue: 11_500,

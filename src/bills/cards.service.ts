@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { localizedError } from '../i18n';
 import { PrismaService } from '../prisma';
 import { cardNumberHash, decryptCardNumber, encryptCardNumber } from './card-vault';
 import { normalizeCardNumber } from './domain/card-number';
@@ -77,7 +78,7 @@ export class CardsService {
     try {
       number = normalizeCardNumber(input.number);
     } catch (error) {
-      if (error instanceof SplitValidationError) throw new BadRequestException('Karta raqami 16 ta raqamdan iborat bo‘lishi kerak');
+      if (error instanceof SplitValidationError) throw new BadRequestException(localizedError('CARD_NUMBER_INVALID'));
       throw error;
     }
     await this.prisma.$transaction(async (tx) => {
@@ -85,7 +86,7 @@ export class CardsService {
       const existing = await tx.userCard.findMany({ where: { userId }, select: { numberHash: true, isPrimary: true } });
       const isNew = !existing.some((c) => c.numberHash === numberHash);
       if (isNew && existing.length >= MAX_CARDS_PER_USER) {
-        throw new BadRequestException(`Ko‘pi bilan ${MAX_CARDS_PER_USER} ta karta saqlash mumkin`);
+        throw new BadRequestException(localizedError('CARD_LIMIT', { max: MAX_CARDS_PER_USER }));
       }
       const makePrimary = input.makePrimary === true || !existing.some((c) => c.isPrimary);
       if (makePrimary) await tx.userCard.updateMany({ where: { userId, isPrimary: true }, data: { isPrimary: false } });

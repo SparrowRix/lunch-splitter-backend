@@ -1,6 +1,7 @@
 import { ForbiddenException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Group } from '@prisma/client';
 import type { Api } from 'grammy';
+import { localizedError } from '../i18n';
 import { PrismaService } from '../prisma';
 import { TELEGRAM_API } from '../telegram/telegram.constants';
 import { GroupsService } from './groups.service';
@@ -24,7 +25,7 @@ export class GroupAccessService {
 
   async assertMember(groupId: string, user: { userId: string; telegramId: number }): Promise<Group> {
     const group = isUuid(groupId) ? await this.prisma.group.findUnique({ where: { id: groupId } }) : null;
-    if (!group) throw new NotFoundException('Guruh topilmadi');
+    if (!group) throw new NotFoundException(localizedError('GROUP_NOT_FOUND'));
 
     const membership = await this.prisma.groupMember.findUnique({
       where: { groupId_userId: { groupId, userId: user.userId } },
@@ -35,7 +36,7 @@ export class GroupAccessService {
       await this.groups.addMember(group.id, user.userId);
       return group;
     }
-    throw new ForbiddenException('Siz bu guruh a’zosi emassiz');
+    throw new ForbiddenException(localizedError('NOT_GROUP_MEMBER'));
   }
 
   private async isInTelegramGroup(group: Group, telegramId: number): Promise<boolean> {

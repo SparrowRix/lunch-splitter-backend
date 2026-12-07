@@ -1,7 +1,8 @@
 import { formatCardNumber } from '../bills/domain';
-import { BillView } from '../bills/bill-view.service';
+import { BillView, dishLabels } from '../bills/bill-view.service';
 import { ConfirmPaymentResult } from '../bills/bill-payments.service';
 import { formatDate, formatMoney } from '../bills/render/format';
+import { DEFAULT_LANG, Lang, texts } from '../i18n';
 
 /** Лимит Telegram на подпись к фото. */
 export const CAPTION_LIMIT = 1024;
@@ -20,13 +21,13 @@ export function parsePaidCallbackData(data: string | undefined): string | null {
   return match ? match[1] : null;
 }
 
-export const CONFIRM_MESSAGES: Record<ConfirmPaymentResult, string> = {
-  CONFIRMED: '✅ To‘lov tasdiqlandi. Rahmat!',
-  ALREADY_PAID: 'Siz ushbu chek uchun to‘lovni allaqachon tasdiqlagansiz',
-  IS_PAYER: 'Bu chekni o‘zingiz to‘lagansiz — sizdan qarz yo‘q',
-  NOT_PARTICIPANT: 'Siz bu tushlik ishtirokchilari ro‘yxatida yo‘qsiz',
-  BILL_NOT_FOUND: 'Chek topilmadi',
-};
+/** Ответ на нажатие «To‘ladim» — его видит только нажавший, поэтому на его языке. */
+export function confirmMessage(result: ConfirmPaymentResult, lang: Lang = DEFAULT_LANG): string {
+  return texts(lang).bot.confirm[result];
+}
+
+/** То же по-узбекски (язык по умолчанию). */
+export const CONFIRM_MESSAGES: Record<ConfirmPaymentResult, string> = texts(DEFAULT_LANG).bot.confirm;
 
 /**
  * Подпись под таблицей (HTML): кто платил, карта, кто уже перевёл и кто ещё должен.
@@ -77,28 +78,34 @@ function paymentStatusLine(p: BillView['participants'][number]): string {
 }
 
 /** Квитанция в личку тому, кто нажал «To‘ladim»: кому, за что и сколько он перевёл. */
-export function buildPaidReceipt(view: BillView, participant: BillView['participants'][number]): string {
-  const dishes = participant.dishes.length > 0 ? ` — ${escapeHtml(participant.dishes.join(', '))}` : '';
+export function buildPaidReceipt(
+  view: BillView,
+  participant: BillView['participants'][number],
+  lang: Lang = DEFAULT_LANG,
+): string {
+  const t = texts(lang);
+  const dishList = dishLabels(participant.dishShares, lang);
+  const dishes = dishList.length > 0 ? ` — ${escapeHtml(dishList.join(', '))}` : '';
   return [
-    '✅ <b>To‘lovingiz tasdiqlandi</b>',
+    `✅ <b>${t.bot.receiptTitle}</b>`,
     '',
-    `Kimga: <b>${escapeHtml(view.payerName)}</b>${view.payerCardNumber ? ` (${formatCardNumber(view.payerCardNumber)})` : ''}`,
-    `Nima uchun: tushlik ${formatDate(view.createdAt)}${dishes}`,
-    `Qancha: <b>${formatMoney(participant.amountDue)} so‘m</b>`,
+    `${t.bot.receiptTo}: <b>${escapeHtml(view.payerName)}</b>${view.payerCardNumber ? ` (${formatCardNumber(view.payerCardNumber)})` : ''}`,
+    `${t.bot.receiptFor(formatDate(view.createdAt))}${dishes}`,
+    `${t.bot.receiptAmount}: <b>${formatMoney(participant.amountDue)} ${t.currency}</b>`,
   ].join('\n');
 }
 
 /**
  * Кнопка «To‘ladim» в личке (про самого человека): ⛔ и красная — ещё не
  * оплачено, ✅ и зелёная — оплачено. Цвет (style) показывают новые клиенты
- * Telegram, старые игнорируют поле — значок виден всем.
+ * Telegram, старые игнорируют поле — значок виден всем. Надпись — на языке человека.
  */
 export const PAY_BUTTON_PENDING = '⛔ To‘ladim';
 export const PAY_BUTTON_DONE = '✅ To‘ladim';
 
-export function payButton(billId: string, paid: boolean) {
+export function payButton(billId: string, paid: boolean, lang: Lang = DEFAULT_LANG) {
   return {
-    text: paid ? PAY_BUTTON_DONE : PAY_BUTTON_PENDING,
+    text: `${paid ? '✅' : '⛔'} ${texts(lang).bot.payButton}`,
     callback_data: paidCallbackData(billId),
     style: paid ? ('success' as const) : ('danger' as const),
   };
@@ -149,22 +156,25 @@ export function parseMyAmountStartPayload(payload: string | undefined): string |
 export function buildMyAmountMessage(
   view: BillView,
   participant: BillView['participants'][number],
+  lang: Lang = DEFAULT_LANG,
 ): { text: string; amountButton: CopyButton; cardButton: CopyButton | null } {
+  const t = texts(lang);
   const lines = [
-    `🍽 <b>Tushlik hisobi</b> · ${formatDate(view.createdAt)}`,
-    `Sizning ulushingiz: <b>${formatMoney(participant.amountDue)} so‘m</b>`,
+    `🍽 <b>${t.bot.billTitle}</b> · ${formatDate(view.createdAt)}`,
+    `${t.bot.yourShare}: <b>${formatMoney(participant.amountDue)} ${t.currency}</b>`,
   ];
-  if (participant.dishes.length > 0) {
-    lines.push(`<i>${escapeHtml(participant.dishes.join(', '))}</i>`);
+  const dishes = dishLabels(participant.dishShares, lang);
+  if (dishes.length > 0) {
+    lines.push(`<i>${escapeHtml(dishes.join(', '))}</i>`);
   }
   lines.push(
     `💳 ${escapeHtml(view.payerName)}${view.payerCardNumber ? `: ${formatCardNumber(view.payerCardNumber)}` : ''}`,
     '',
-    'Summa va kartani pastdagi tugmalar bilan nusxalang. Pulni o‘tkazgach, «To‘ladim» tugmasini bosing.',
+    t.bot.copyHint,
   );
   return {
     text: lines.join('\n'),
-    amountButton: { text: `📋 ${formatMoney(participant.amountDue)} so‘m`, copy: String(participant.amountDue) },
+    amountButton: { text: `📋 ${formatMoney(participant.amountDue)} ${t.currency}`, copy: String(participant.amountDue) },
     cardButton: cardCopyButton(view.payerCardNumber),
   };
 }

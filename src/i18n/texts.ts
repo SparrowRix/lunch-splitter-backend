@@ -1,0 +1,260 @@
+import { Lang } from './lang';
+
+/**
+ * Тексты, которые видит один человек, — на его языке: личные сообщения бота,
+ * ответы на нажатия кнопок и то, что API отдаёт в Mini App (ошибки, подсказки
+ * распознавания, подписи графика). Общее для всей группы — таблица чека, подпись
+ * под ней и кнопки в группе — остаётся на узбекском (см. telegram/bill-caption.ts).
+ */
+export type ConfirmResult = 'CONFIRMED' | 'ALREADY_PAID' | 'IS_PAYER' | 'NOT_PARTICIPANT' | 'BILL_NOT_FOUND';
+
+export const ERROR_CODES = [
+  'CARD_NUMBER_INVALID',
+  'CARD_LIMIT',
+  'CARD_NOT_FOUND',
+  'GROUP_NOT_FOUND',
+  'NOT_GROUP_MEMBER',
+  'BILL_NOT_FOUND',
+  'ONLY_PAYER',
+  'NOT_DEBTOR',
+  'RECOGNITION_OFF',
+  'RECOGNITION_RATE_LIMIT',
+  'IMAGE_TOO_LARGE',
+  'RECEIPT_UNREADABLE_IMAGE',
+  'RECEIPT_MISCONFIGURED',
+  'RECEIPT_BUSY',
+  'RECEIPT_DOWN',
+  'RECEIPT_REFUSED',
+  'RECEIPT_TOO_LONG',
+  'RECEIPT_UNPARSABLE',
+] as const;
+export type ErrorCode = (typeof ERROR_CODES)[number];
+export type ErrorParams = Record<string, string | number>;
+
+export interface Texts {
+  /** Валюта после суммы: «45 000 so‘m». */
+  currency: string;
+  /** «3 dona» — столько штук позиции съел человек. */
+  pieces: (n: number) => string;
+  /** Подписи графика статистики: дни недели с воскресенья и месяцы с января. */
+  weekdays: readonly string[];
+  months: readonly string[];
+  bot: {
+    greeting: string;
+    /** Надпись кнопки «To‘ladim» в личке (значок ⛔/✅ добавляется отдельно). */
+    payButton: string;
+    confirm: Record<ConfirmResult, string>;
+    alreadyPaidAmount: (amount: string) => string;
+    myAmountSent: string;
+    startBotFirst: string;
+    cannotMessage: string;
+    billTitle: string;
+    yourShare: string;
+    copyHint: string;
+    receiptTitle: string;
+    receiptTo: string;
+    receiptFor: (date: string) => string;
+    receiptAmount: string;
+  };
+  receipt: {
+    notReceipt: string;
+    firstItemsOnly: (n: number) => string;
+    skippedLines: (n: number) => string;
+    pricesUnreadable: string;
+    feeDerived: (percent: number) => string;
+    totalLessThanItems: string;
+    totalDiffers: (total: number, expected: number) => string;
+    aiNote: (note: string) => string;
+  };
+  errors: Record<ErrorCode, (params: ErrorParams) => string>;
+}
+
+const uz: Texts = {
+  currency: 'so‘m',
+  pieces: (n) => `${n} dona`,
+  weekdays: ['Ya', 'Du', 'Se', 'Ch', 'Pa', 'Ju', 'Sh'],
+  months: ['Yan', 'Fev', 'Mar', 'Apr', 'May', 'Iyn', 'Iyl', 'Avg', 'Sen', 'Okt', 'Noy', 'Dek'],
+  bot: {
+    greeting: 'Salom! Men tushlik cheklarini bo‘lishib hisoblayman. Meni ishxona guruhiga qo‘shing.',
+    payButton: 'To‘ladim',
+    confirm: {
+      CONFIRMED: '✅ To‘lov tasdiqlandi. Rahmat!',
+      ALREADY_PAID: 'Siz ushbu chek uchun to‘lovni allaqachon tasdiqlagansiz',
+      IS_PAYER: 'Bu chekni o‘zingiz to‘lagansiz — sizdan qarz yo‘q',
+      NOT_PARTICIPANT: 'Siz bu tushlik ishtirokchilari ro‘yxatida yo‘qsiz',
+      BILL_NOT_FOUND: 'Chek topilmadi',
+    },
+    alreadyPaidAmount: (amount) => `Siz bu chek uchun ${amount} so‘m to‘lovni allaqachon tasdiqlagansiz`,
+    myAmountSent: '📩 Summangiz botdan shaxsiy xabarda yuborildi',
+    startBotFirst: 'Botga shaxsiy xabarda /start yozing, so‘ng tugmani qayta bosing',
+    cannotMessage: 'Xabar yuborib bo‘lmadi, keyinroq urinib ko‘ring',
+    billTitle: 'Tushlik hisobi',
+    yourShare: 'Sizning ulushingiz',
+    copyHint: 'Summa va kartani pastdagi tugmalar bilan nusxalang. Pulni o‘tkazgach, «To‘ladim» tugmasini bosing.',
+    receiptTitle: 'To‘lovingiz tasdiqlandi',
+    receiptTo: 'Kimga',
+    receiptFor: (date) => `Nima uchun: tushlik ${date}`,
+    receiptAmount: 'Qancha',
+  },
+  receipt: {
+    notReceipt: 'Rasmda chek topilmadi',
+    firstItemsOnly: (n) => `Faqat birinchi ${n} ta pozitsiya olindi`,
+    skippedLines: (n) => `${n} ta qatorni o‘qib bo‘lmadi — tekshirib, qo‘lda qo‘shing`,
+    pricesUnreadable: 'Taomlar narxini o‘qib bo‘lmadi',
+    feeDerived: (percent) => `Xizmat haqi foizi chekda yo‘q — ${percent}% deb hisoblandi`,
+    totalLessThanItems: 'Chekdagi jami taomlar yig‘indisidan kam — narxlarni tekshiring',
+    totalDiffers: (total, expected) =>
+      `Chekdagi jami (${total}) hisoblangandan (${expected}) farq qiladi — biror pozitsiya noto‘g‘ri o‘qilgan bo‘lishi mumkin`,
+    aiNote: (note) => `AI izohi: ${note}`,
+  },
+  errors: {
+    CARD_NUMBER_INVALID: () => 'Karta raqami 16 ta raqamdan iborat bo‘lishi kerak',
+    CARD_LIMIT: ({ max }) => `Ko‘pi bilan ${max} ta karta saqlash mumkin`,
+    CARD_NOT_FOUND: () => 'Karta topilmadi',
+    GROUP_NOT_FOUND: () => 'Guruh topilmadi',
+    NOT_GROUP_MEMBER: () => 'Siz bu guruh a’zosi emassiz',
+    BILL_NOT_FOUND: () => 'Chek topilmadi',
+    ONLY_PAYER: () => 'Faqat to‘lovchi belgilay oladi',
+    NOT_DEBTOR: () => 'Bu odam chekda qarzdor emas',
+    RECOGNITION_OFF: () => 'Chekni o‘qish sozlanmagan',
+    RECOGNITION_RATE_LIMIT: () => 'Bir soatda juda ko‘p urinish — keyinroq qayta urinib ko‘ring',
+    IMAGE_TOO_LARGE: () => 'Rasm juda katta (5 MB dan ortiq)',
+    RECEIPT_UNREADABLE_IMAGE: () => 'Rasmni o‘qib bo‘lmadi — boshqa rasm yuboring',
+    RECEIPT_MISCONFIGURED: () => 'Chekni o‘qish xizmati noto‘g‘ri sozlangan',
+    RECEIPT_BUSY: () => 'Xizmat band — birozdan so‘ng urinib ko‘ring',
+    RECEIPT_DOWN: () => 'Chekni o‘qish xizmati vaqtincha ishlamayapti',
+    RECEIPT_REFUSED: () => 'Bu rasmni o‘qib bo‘lmadi',
+    RECEIPT_TOO_LONG: () => 'Chek juda uzun — qismlarga bo‘lib suratga oling',
+    RECEIPT_UNPARSABLE: () => 'Chekni o‘qib bo‘lmadi',
+  },
+};
+
+const ru: Texts = {
+  currency: 'сум',
+  pieces: (n) => `${n} шт.`,
+  weekdays: ['Вс', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'],
+  months: ['Янв', 'Фев', 'Мар', 'Апр', 'Май', 'Июн', 'Июл', 'Авг', 'Сен', 'Окт', 'Ноя', 'Дек'],
+  bot: {
+    greeting: 'Привет! Я делю счёт за обед между коллегами. Добавьте меня в рабочую группу.',
+    payButton: 'Оплатил',
+    confirm: {
+      CONFIRMED: '✅ Оплата подтверждена. Спасибо!',
+      ALREADY_PAID: 'Вы уже подтвердили оплату по этому чеку',
+      IS_PAYER: 'Этот чек оплатили вы — долга у вас нет',
+      NOT_PARTICIPANT: 'Вас нет в списке участников этого обеда',
+      BILL_NOT_FOUND: 'Чек не найден',
+    },
+    alreadyPaidAmount: (amount) => `Вы уже подтвердили оплату ${amount} сум по этому чеку`,
+    myAmountSent: '📩 Ваша сумма отправлена в личные сообщения от бота',
+    startBotFirst: 'Напишите боту /start в личные сообщения и нажмите кнопку ещё раз',
+    cannotMessage: 'Не удалось отправить сообщение, попробуйте позже',
+    billTitle: 'Счёт за обед',
+    yourShare: 'Ваша доля',
+    copyHint: 'Скопируйте сумму и карту кнопками ниже. После перевода нажмите «Оплатил».',
+    receiptTitle: 'Ваша оплата подтверждена',
+    receiptTo: 'Кому',
+    receiptFor: (date) => `За что: обед ${date}`,
+    receiptAmount: 'Сколько',
+  },
+  receipt: {
+    notReceipt: 'На фото не найден чек',
+    firstItemsOnly: (n) => `Взяты только первые ${n} позиций`,
+    skippedLines: (n) => `Не удалось прочитать строк: ${n} — проверьте и добавьте вручную`,
+    pricesUnreadable: 'Не удалось прочитать цены блюд',
+    feeDerived: (percent) => `Процента обслуживания в чеке нет — посчитан как ${percent}%`,
+    totalLessThanItems: 'Итог в чеке меньше суммы блюд — проверьте цены',
+    totalDiffers: (total, expected) =>
+      `Итог в чеке (${total}) отличается от расчётного (${expected}) — возможно, какая-то позиция прочитана неверно`,
+    aiNote: (note) => `Примечание ИИ: ${note}`,
+  },
+  errors: {
+    CARD_NUMBER_INVALID: () => 'Номер карты должен состоять из 16 цифр',
+    CARD_LIMIT: ({ max }) => `Можно сохранить не больше ${max} карт`,
+    CARD_NOT_FOUND: () => 'Карта не найдена',
+    GROUP_NOT_FOUND: () => 'Группа не найдена',
+    NOT_GROUP_MEMBER: () => 'Вы не участник этой группы',
+    BILL_NOT_FOUND: () => 'Чек не найден',
+    ONLY_PAYER: () => 'Отмечать может только плательщик',
+    NOT_DEBTOR: () => 'Этот человек не должен по чеку',
+    RECOGNITION_OFF: () => 'Распознавание чеков не настроено',
+    RECOGNITION_RATE_LIMIT: () => 'Слишком много попыток за час — попробуйте позже',
+    IMAGE_TOO_LARGE: () => 'Фото слишком большое (больше 5 МБ)',
+    RECEIPT_UNREADABLE_IMAGE: () => 'Не удалось прочитать фото — отправьте другое',
+    RECEIPT_MISCONFIGURED: () => 'Сервис распознавания чеков настроен неверно',
+    RECEIPT_BUSY: () => 'Сервис занят — попробуйте чуть позже',
+    RECEIPT_DOWN: () => 'Сервис распознавания чеков временно не работает',
+    RECEIPT_REFUSED: () => 'Это фото прочитать не удалось',
+    RECEIPT_TOO_LONG: () => 'Чек слишком длинный — сфотографируйте по частям',
+    RECEIPT_UNPARSABLE: () => 'Не удалось прочитать чек',
+  },
+};
+
+const en: Texts = {
+  currency: 'UZS',
+  pieces: (n) => `${n} pcs`,
+  weekdays: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
+  months: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'],
+  bot: {
+    greeting: 'Hi! I split lunch bills between colleagues. Add me to your work group.',
+    payButton: 'I paid',
+    confirm: {
+      CONFIRMED: '✅ Payment confirmed. Thank you!',
+      ALREADY_PAID: 'You have already confirmed payment for this bill',
+      IS_PAYER: 'You paid this bill yourself — you owe nothing',
+      NOT_PARTICIPANT: 'You are not on the list for this lunch',
+      BILL_NOT_FOUND: 'Bill not found',
+    },
+    alreadyPaidAmount: (amount) => `You have already confirmed a payment of ${amount} UZS for this bill`,
+    myAmountSent: '📩 Your amount was sent to you in a private message from the bot',
+    startBotFirst: 'Send /start to the bot in a private chat, then tap the button again',
+    cannotMessage: 'Could not send the message, please try again later',
+    billTitle: 'Lunch bill',
+    yourShare: 'Your share',
+    copyHint: 'Copy the amount and the card with the buttons below. After the transfer, tap “I paid”.',
+    receiptTitle: 'Your payment is confirmed',
+    receiptTo: 'To',
+    receiptFor: (date) => `For: lunch on ${date}`,
+    receiptAmount: 'Amount',
+  },
+  receipt: {
+    notReceipt: 'No receipt found in the photo',
+    firstItemsOnly: (n) => `Only the first ${n} items were taken`,
+    skippedLines: (n) => `Could not read ${n} line(s) — check and add them manually`,
+    pricesUnreadable: 'Could not read the dish prices',
+    feeDerived: (percent) => `No service percentage on the receipt — calculated as ${percent}%`,
+    totalLessThanItems: 'The receipt total is less than the sum of dishes — check the prices',
+    totalDiffers: (total, expected) =>
+      `The receipt total (${total}) differs from the calculated one (${expected}) — an item may have been misread`,
+    aiNote: (note) => `AI note: ${note}`,
+  },
+  errors: {
+    CARD_NUMBER_INVALID: () => 'The card number must be 16 digits',
+    CARD_LIMIT: ({ max }) => `You can save up to ${max} cards`,
+    CARD_NOT_FOUND: () => 'Card not found',
+    GROUP_NOT_FOUND: () => 'Group not found',
+    NOT_GROUP_MEMBER: () => 'You are not a member of this group',
+    BILL_NOT_FOUND: () => 'Bill not found',
+    ONLY_PAYER: () => 'Only the payer can mark this',
+    NOT_DEBTOR: () => 'This person owes nothing on this bill',
+    RECOGNITION_OFF: () => 'Receipt scanning is not set up',
+    RECOGNITION_RATE_LIMIT: () => 'Too many attempts in an hour — try again later',
+    IMAGE_TOO_LARGE: () => 'The photo is too large (over 5 MB)',
+    RECEIPT_UNREADABLE_IMAGE: () => 'Could not read the photo — send another one',
+    RECEIPT_MISCONFIGURED: () => 'The receipt scanning service is misconfigured',
+    RECEIPT_BUSY: () => 'The service is busy — try again shortly',
+    RECEIPT_DOWN: () => 'The receipt scanning service is temporarily unavailable',
+    RECEIPT_REFUSED: () => 'This photo could not be read',
+    RECEIPT_TOO_LONG: () => 'The receipt is too long — photograph it in parts',
+    RECEIPT_UNPARSABLE: () => 'Could not read the receipt',
+  },
+};
+
+const TEXTS: Record<Lang, Texts> = { uz, ru, en };
+
+export function texts(lang: Lang): Texts {
+  return TEXTS[lang];
+}
+
+export function errorText(lang: Lang, code: ErrorCode, params: ErrorParams = {}): string {
+  return TEXTS[lang].errors[code](params);
+}

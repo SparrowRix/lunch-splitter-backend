@@ -13,6 +13,7 @@ import {
 import { z } from 'zod';
 import { AuthUser, CurrentUser, TelegramAuthGuard } from '../auth';
 import { GroupAccessService } from '../groups';
+import { localizedError } from '../i18n';
 import { ReceiptRecognitionError, ReceiptRecognitionService, RecognitionRateLimiter } from '../receipts';
 import { ZodPipe } from './schemas';
 
@@ -47,20 +48,21 @@ export class ReceiptsController {
     @Body(new ZodPipe(recognizeSchema)) body: RecognizeBody,
   ) {
     await this.access.assertMember(groupId, auth);
-    if (!this.recognition.enabled) throw new ServiceUnavailableException('Chekni o‘qish sozlanmagan');
+    if (!this.recognition.enabled) throw new ServiceUnavailableException(localizedError('RECOGNITION_OFF'));
     if (!this.limiter.tryAcquire(auth.userId)) {
-      throw new HttpException('Bir soatda juda ko‘p urinish — keyinroq qayta urinib ko‘ring', HttpStatus.TOO_MANY_REQUESTS);
+      throw new HttpException(localizedError('RECOGNITION_RATE_LIMIT'), HttpStatus.TOO_MANY_REQUESTS);
     }
 
     const image = Buffer.from(body.image, 'base64');
-    if (image.length > MAX_IMAGE_BYTES) throw new UnprocessableEntityException('Rasm juda katta (5 MB dan ortiq)');
+    if (image.length > MAX_IMAGE_BYTES) throw new UnprocessableEntityException(localizedError('IMAGE_TOO_LARGE'));
 
     try {
-      return await this.recognition.recognize(image, body.mediaType);
+      return await this.recognition.recognize(image, body.mediaType, auth.language);
     } catch (error) {
       if (error instanceof ReceiptRecognitionError) {
-        if (error.reason === 'unavailable') throw new ServiceUnavailableException(error.message);
-        throw new UnprocessableEntityException(error.message);
+        const errorBody = error.code ? localizedError(error.code) : error.message;
+        if (error.reason === 'unavailable') throw new ServiceUnavailableException(errorBody);
+        throw new UnprocessableEntityException(errorBody);
       }
       throw error;
     }

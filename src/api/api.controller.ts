@@ -29,15 +29,18 @@ import {
   StatsPeriod,
   toSavedCard,
 } from '../bills';
-import { GroupAccessService, isUuid } from '../groups';
+import { GroupAccessService, GroupsService, isUuid } from '../groups';
+import { Lang, localizedError, texts } from '../i18n';
 import { PrismaService } from '../prisma';
 import { ReceiptRecognitionService } from '../receipts';
-import { BillPublisherService, CONFIRM_MESSAGES } from '../telegram';
+import { BillPublisherService } from '../telegram';
 import {
   BillCalculationBody,
   billCalculationSchema,
   CreateBillBody,
   createBillSchema,
+  SetLanguageBody,
+  setLanguageSchema,
   SetPaymentStatusBody,
   setPaymentStatusSchema,
   ZodPipe,
@@ -52,6 +55,7 @@ export class ApiController {
   constructor(
     private readonly prisma: PrismaService,
     private readonly access: GroupAccessService,
+    private readonly groups: GroupsService,
     private readonly bills: BillsService,
     private readonly payments: BillPaymentsService,
     private readonly debts: DebtsService,
@@ -85,11 +89,23 @@ export class ApiController {
     });
     return {
       user: { id: user.id, fullName: user.fullName, ...cardsOf(user.cards) },
+      // Язык интерфейса: выбранный в Mini App, иначе язык Telegram, иначе узбекский.
+      language: auth.language,
       groups: user.memberships.map((m) => ({ id: m.group.id, title: m.group.title })),
       startGroupId,
       // Без ключа Anthropic Mini App прячет кнопку «Chekni skanerlash».
       features: { receiptRecognition: this.recognition.enabled },
     };
+  }
+
+  /** Переключатель языка в Mini App: выбор действует и для личных сообщений бота. */
+  @Put('me/language')
+  async setLanguage(
+    @CurrentUser() auth: AuthUser,
+    @Body(new ZodPipe(setLanguageSchema)) body: SetLanguageBody,
+  ): Promise<{ language: Lang }> {
+    await this.groups.setLanguage(auth.userId, body.language);
+    return { language: body.language };
   }
 
   /** Участники группы и запомненные гости — для выбора едоков и плательщика. */
@@ -178,7 +194,7 @@ export class ApiController {
   @Get('bills/:billId')
   async billDetails(@CurrentUser() auth: AuthUser, @Param('billId', ParseUUIDPipe) billId: string) {
     await this.access.assertMember(await this.history.billGroupId(billId), auth);
-    return this.history.billDetails(billId, auth.userId);
+    return this.history.billDetails(billId, auth.userId, auth.language);
   }
 
   /** «Statistika» группы за неделю, месяц или год. */
@@ -186,7 +202,7 @@ export class ApiController {
   async stats(@CurrentUser() auth: AuthUser, @Param('groupId') groupId: string, @Query('period') period = 'month') {
     if (!STATS_PERIODS.includes(period as StatsPeriod)) throw new BadRequestException('period: week, month yoki year');
     const group = await this.access.assertMember(groupId, auth);
-    return this.history.stats(group.id, auth.userId, period as StatsPeriod);
+    return this.history.stats(group.id, auth.userId, period as StatsPeriod, auth.language);
   }
 
   /** «To‘ladim» из Mini App — то же, что кнопка под фото. */
@@ -194,14 +210,14 @@ export class ApiController {
   @HttpCode(200)
   async pay(@CurrentUser() auth: AuthUser, @Param('billId', ParseUUIDPipe) billId: string) {
     const result = await this.payments.confirmByUser(billId, auth.userId);
-    if (result === 'BILL_NOT_FOUND') throw new NotFoundException(CONFIRM_MESSAGES[result]);
+    if (result === 'BILL_NOT_FOUND') throw new NotFoundException(localizedError('BILL_NOT_FOUND'));
     if (result === 'CONFIRMED') {
       await this.refreshCaption(billId);
       await this.publisher
-        .notifyPaid(billId, { userId: auth.userId })
+        .notifyPaid(billId, { userId: auth.userId }, auth.language)
         .catch((error) => this.logger.warn(`Квитанция по чеку ${billId} не отправлена: ${String(error)}`));
     }
-    return { result, message: CONFIRM_MESSAGES[result] };
+    return { result, message: texts(auth.language).bot.confirm[result] };
   }
 
   /** Плательщик отмечает, что участник вернул деньги (или снимает отметку). */
@@ -215,11 +231,11 @@ export class ApiController {
     const result = await this.payments.setStatusByPayer(billId, auth.userId, userId, body.status as BillPaymentStatus);
     switch (result) {
       case 'BILL_NOT_FOUND':
-        throw new NotFoundException('Chek topilmadi');
+        throw new NotFoundException(localizedError('BILL_NOT_FOUND'));
       case 'NOT_PAYER':
-        throw new ForbiddenException('Faqat to‘lovchi belgilay oladi');
+        throw new ForbiddenException(localizedError('ONLY_PAYER'));
       case 'NOT_PARTICIPANT':
-        throw new BadRequestException('Bu odam chekda qarzdor emas');
+        throw new BadRequestException(localizedError('NOT_DEBTOR'));
     }
     if (result === 'UPDATED') await this.refreshCaption(billId);
     return { result };

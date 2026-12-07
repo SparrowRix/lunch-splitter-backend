@@ -3,6 +3,7 @@ import { Api, GrammyError, InlineKeyboard, InputFile } from 'grammy';
 import { BillViewService } from '../bills/bill-view.service';
 import { renderBillTable } from '../bills/render/bill-table.renderer';
 import { BillView } from '../bills/bill-view.service';
+import { DEFAULT_LANG, Lang } from '../i18n';
 import {
   buildBillCaption,
   buildPaidReceipt,
@@ -73,7 +74,11 @@ export class BillPublisherService {
    * кто перевёл: кому, за что и сколько. Если бот ему писать не может (не открывал
    * бота), молча пропускаем: оплата уже отмечена, подпись в группе обновлена.
    */
-  async notifyPaid(billId: string, who: { userId: string } | { telegramId: number }): Promise<void> {
+  async notifyPaid(
+    billId: string,
+    who: { userId: string } | { telegramId: number },
+    lang: Lang = DEFAULT_LANG,
+  ): Promise<void> {
     if (!this.api) return;
     const view = await this.bills.getBillView(billId);
     const participant = view.participants.find((p) =>
@@ -81,7 +86,7 @@ export class BillPublisherService {
     );
     if (!participant || participant.telegramId === null || participant.status !== 'PAID') return;
     try {
-      await this.api.sendMessage(participant.telegramId, buildPaidReceipt(view, participant), { parse_mode: 'HTML' });
+      await this.api.sendMessage(participant.telegramId, buildPaidReceipt(view, participant, lang), { parse_mode: 'HTML' });
     } catch (error) {
       if (error instanceof GrammyError && (error.error_code === 403 || /chat not found/i.test(error.description))) return;
       this.logger.warn(`Квитанция об оплате чека ${billId} не отправлена: ${String(error)}`);

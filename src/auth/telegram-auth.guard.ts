@@ -1,6 +1,7 @@
 import { CanActivate, ExecutionContext, Injectable, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { GroupsService } from '../groups';
+import { resolveLang } from '../i18n';
 import { AuthenticatedRequest } from './current-user';
 import { InitDataError, validateInitData } from './init-data';
 
@@ -32,7 +33,12 @@ export class TelegramAuthGuard implements CanActivate {
       const data = validateInitData(match[1], botToken, this.maxAgeSeconds);
       if (data.user.is_bot) throw new InitDataError('Боты не могут пользоваться приложением');
       const user = await this.groups.upsertUser(data.user);
-      request.authUser = { userId: user.id, telegramId: data.user.id, startParam: data.startParam };
+      request.authUser = {
+        userId: user.id,
+        telegramId: data.user.id,
+        language: resolveLang(user.language, data.user.language_code),
+        startParam: data.startParam,
+      };
       return true;
     } catch (error) {
       if (error instanceof InitDataError) throw new UnauthorizedException(error.message);

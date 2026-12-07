@@ -6,6 +6,8 @@ export interface InitDataUser {
   last_name?: string;
   username?: string;
   is_bot?: boolean;
+  /** Язык клиента Telegram: «ru», «en», «uz»… */
+  language_code?: string;
 }
 
 export interface ValidatedInitData {

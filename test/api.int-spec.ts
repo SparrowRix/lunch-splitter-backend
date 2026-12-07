@@ -145,6 +145,36 @@ describe('HTTP API Mini App (PostgreSQL + фейковый Bot API)', () => {
     expect(refused.json().message).toBe('Bu rasmni o‘qib bo‘lmadi');
   });
 
+  it('язык: по умолчанию из Telegram, выбор в Mini App сохраняется; ошибки и подписи — на языке человека', async () => {
+    const RU_ALI = { ...ALI, language_code: 'ru' };
+    // Язык Telegram: ru и en — наши, остальные и отсутствие — узбекский.
+    expect((await call('GET', '/api/me', auth(RU_ALI, groupId))).json().language).toBe('ru');
+    expect((await call('GET', '/api/me', auth({ ...BEK, language_code: 'de' } as typeof BEK, groupId))).json().language).toBe('uz');
+    expect((await call('GET', '/api/me', auth(BEK))).json().language).toBe('uz');
+
+    // Ошибка с кодом — на языке запроса.
+    const missing = '3f2b8c1e-5d4a-4b7e-9c1d-2a3b4c5d6e7f';
+    const ruError = await call('GET', `/api/bills/${missing}`, auth(RU_ALI));
+    expect(ruError.statusCode).toBe(404);
+    expect(ruError.json()).toMatchObject({ code: 'BILL_NOT_FOUND', message: 'Чек не найден' });
+    expect((await call('GET', `/api/bills/${missing}`, auth(BEK))).json().message).toBe('Chek topilmadi');
+    expect((await call('POST', '/api/cards', auth(RU_ALI), { number: '1234' })).json().message).toBe(
+      'Номер карты должен состоять из 16 цифр',
+    );
+
+    // Выбор в Mini App важнее языка Telegram и сохраняется.
+    const chosen = await call('PUT', '/api/me/language', auth(RU_ALI), { language: 'en' });
+    expect(chosen.statusCode).toBe(200);
+    expect(chosen.json()).toEqual({ language: 'en' });
+    expect((await call('GET', '/api/me', auth(RU_ALI))).json().language).toBe('en');
+    expect((await call('GET', `/api/bills/${missing}`, auth(RU_ALI))).json().message).toBe('Bill not found');
+    expect((await call('PUT', '/api/me/language', auth(RU_ALI), { language: 'de' })).statusCode).toBe(400);
+
+    // Подписи графика статистики — тоже на языке человека.
+    const week = (await call('GET', `/api/groups/${groupId}/stats?period=week`, auth(RU_ALI))).json();
+    expect(['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']).toContain(week.buckets[0].label);
+  });
+
   it('без initData или с чужой подписью — 401', async () => {
     expect((await call('GET', '/api/me')).statusCode).toBe(401);
     const forged = auth(ALI).replace('Ali', 'Bob');

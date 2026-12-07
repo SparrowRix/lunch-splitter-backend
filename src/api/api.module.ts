@@ -1,7 +1,9 @@
 import { Module } from '@nestjs/common';
+import { APP_FILTER } from '@nestjs/core';
 import { TelegramAuthGuard } from '../auth';
 import { BillsModule } from '../bills';
 import { GroupsModule } from '../groups';
+import { LocalizedExceptionFilter } from '../i18n';
 import { ReceiptsModule } from '../receipts';
 import { TelegramModule } from '../telegram';
 import { ApiController } from './api.controller';
@@ -11,6 +13,7 @@ import { ReceiptsController } from './receipts.controller';
 @Module({
   imports: [BillsModule, GroupsModule, TelegramModule, ReceiptsModule],
   controllers: [ApiController, CardsController, ReceiptsController],
-  providers: [TelegramAuthGuard],
+  // Фильтр переводит ошибки с кодом (localizedError) на язык пользователя.
+  providers: [TelegramAuthGuard, { provide: APP_FILTER, useClass: LocalizedExceptionFilter }],
 })
 export class ApiModule {}

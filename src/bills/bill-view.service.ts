@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { BillPaymentStatus } from '@prisma/client';
+import { DEFAULT_LANG, Lang, texts } from '../i18n';
 import { PrismaService } from '../prisma';
 import { decryptCardNumber } from './card-vault';
 
@@ -10,6 +11,8 @@ export interface BillViewParticipant {
   isPayer: boolean;
   /** «Хаш», «Чай с лимоном 1/4» — что человек ел (доля, если позицию делили). */
   dishes: string[];
+  /** То же без готовых подписей — чтобы написать «3 dona» / «3 шт.» на языке человека. */
+  dishShares: DishShare[];
   itemsAmount: number;
   serviceFeeAmount: number;
   amountDue: number;
@@ -50,13 +53,13 @@ export class BillViewService {
     });
     if (!bill) throw new NotFoundException('Чек не найден');
 
-    const dishesByUser = new Map<string, string[]>();
+    const dishesByUser = new Map<string, DishShare[]>();
     for (const item of bill.items) {
       const ratioSum = item.shares.reduce((acc, s) => acc + s.shareRatio, 0);
       for (const share of item.shares) {
-        const label = shareLabel(item.name, item.quantity.toNumber(), share.shareRatio, ratioSum, item.shares.length);
+        const dish = dishShare(item.name, item.quantity.toNumber(), share.shareRatio, ratioSum, item.shares.length);
         const list = dishesByUser.get(share.userId) ?? [];
-        list.push(label);
+        list.push(dish);
         dishesByUser.set(share.userId, list);
       }
     }
@@ -85,7 +88,9 @@ export class BillViewService {
         name: p.user.fullName,
         telegramId: p.user.telegramId === null ? null : Number(p.user.telegramId),
         isPayer: p.userId === bill.payerId,
-        dishes: dishesByUser.get(p.userId) ?? [],
+        // В таблице и подписи в группе — по-узбекски: сообщение там одно на всех.
+        dishes: dishLabels(dishesByUser.get(p.userId) ?? []),
+        dishShares: dishesByUser.get(p.userId) ?? [],
         itemsAmount: p.itemsAmount,
         serviceFeeAmount: p.serviceFeeAmount,
         amountDue: p.amountDue,
@@ -104,10 +109,37 @@ export class BillViewService {
  * делили по штукам (сумма долей = количеству, 1 + 3 + 2 из 6); иначе дробь —
  * «Чай с лимоном 1/4», «Плов 2/4».
  */
-export function shareLabel(name: string, quantity: number, ratio: number, ratioSum: number, sharesCount: number): string {
-  if (sharesCount <= 1) return name;
-  if (Number.isInteger(quantity) && quantity >= 2 && ratioSum === quantity) return `${name} ${ratio} dona`;
-  return `${name} ${fraction(ratio, ratioSum)}`;
+export function shareLabel(
+  name: string,
+  quantity: number,
+  ratio: number,
+  ratioSum: number,
+  sharesCount: number,
+  lang: Lang = DEFAULT_LANG,
+): string {
+  return dishLabel(dishShare(name, quantity, ratio, ratioSum, sharesCount), lang);
+}
+
+/** Доля человека в позиции: целиком, штуками или дробью. */
+export interface DishShare {
+  name: string;
+  pieces?: number;
+  fraction?: string;
+}
+
+export function dishShare(name: string, quantity: number, ratio: number, ratioSum: number, sharesCount: number): DishShare {
+  if (sharesCount <= 1) return { name };
+  if (Number.isInteger(quantity) && quantity >= 2 && ratioSum === quantity) return { name, pieces: ratio };
+  return { name, fraction: fraction(ratio, ratioSum) };
+}
+
+export function dishLabel(dish: DishShare, lang: Lang = DEFAULT_LANG): string {
+  if (dish.pieces !== undefined) return `${dish.name} ${texts(lang).pieces(dish.pieces)}`;
+  return dish.fraction ? `${dish.name} ${dish.fraction}` : dish.name;
+}
+
+export function dishLabels(dishes: DishShare[], lang: Lang = DEFAULT_LANG): string[] {
+  return dishes.map((dish) => dishLabel(dish, lang));
 }
 
 function fraction(numerator: number, denominator: number): string {

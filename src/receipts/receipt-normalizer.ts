@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { DEFAULT_LANG, Lang, texts } from '../i18n';
 
 /**
  * Что модель возвращает по фото чека (structured outputs гарантируют эту форму,
@@ -60,7 +61,7 @@ export interface RecognizedReceipt {
   serviceFeePercent: number | null;
   /** «Итого к оплате», если оно не меньше суммы позиций. */
   receiptTotal: number | null;
-  /** Предупреждения для пользователя (по-узбекски): что стоит проверить руками. */
+  /** Предупреждения для пользователя (на его языке): что стоит проверить руками. */
   warnings: string[];
 }
 
@@ -73,10 +74,11 @@ const MAX_PRICE = 1_000_000_000;
  * сбора и предупреждает о расхождениях. Решение остаётся за пользователем —
  * форма заполняется, но не отправляется.
  */
-export function normalizeReceipt(raw: RawReceipt): RecognizedReceipt {
+export function normalizeReceipt(raw: RawReceipt, lang: Lang = DEFAULT_LANG): RecognizedReceipt {
+  const t = texts(lang).receipt;
   const warnings: string[] = [];
   if (!raw.is_receipt) {
-    return { items: [], serviceFeePercent: null, receiptTotal: null, warnings: ['Rasmda chek topilmadi'] };
+    return { items: [], serviceFeePercent: null, receiptTotal: null, warnings: [t.notReceipt] };
   }
 
   let skipped = 0;
@@ -96,10 +98,10 @@ export function normalizeReceipt(raw: RawReceipt): RecognizedReceipt {
   }
   if (items.length > MAX_ITEMS) {
     items.length = MAX_ITEMS;
-    warnings.push(`Faqat birinchi ${MAX_ITEMS} ta pozitsiya olindi`);
+    warnings.push(t.firstItemsOnly(MAX_ITEMS));
   }
-  if (skipped > 0) warnings.push(`${skipped} ta qatorni o‘qib bo‘lmadi — tekshirib, qo‘lda qo‘shing`);
-  if (items.length === 0 && raw.items.length > 0) warnings.push('Taomlar narxini o‘qib bo‘lmadi');
+  if (skipped > 0) warnings.push(t.skippedLines(skipped));
+  if (items.length === 0 && raw.items.length > 0) warnings.push(t.pricesUnreadable);
 
   const subtotal = items.reduce((acc, it) => acc + it.totalPrice, 0);
 
@@ -109,22 +111,20 @@ export function normalizeReceipt(raw: RawReceipt): RecognizedReceipt {
   } else if (raw.service_fee_amount !== null && raw.service_fee_amount > 0 && subtotal > 0) {
     // Процент не напечатан — выводим из суммы сбора и округляем до 0.5%.
     serviceFeePercent = Math.round((raw.service_fee_amount / subtotal) * 200) / 2;
-    warnings.push(`Xizmat haqi foizi chekda yo‘q — ${serviceFeePercent}% deb hisoblandi`);
+    warnings.push(t.feeDerived(serviceFeePercent));
   }
 
   let receiptTotal: number | null = null;
   if (raw.total !== null && Number.isFinite(raw.total) && raw.total > 0) {
     const total = Math.round(raw.total);
     if (total < subtotal) {
-      warnings.push('Chekdagi jami taomlar yig‘indisidan kam — narxlarni tekshiring');
+      warnings.push(t.totalLessThanItems);
     } else {
       receiptTotal = total;
       if (serviceFeePercent !== null) {
         const expected = subtotal + Math.round((subtotal * serviceFeePercent) / 100);
         if (Math.abs(expected - total) > Math.max(10, total * 0.005)) {
-          warnings.push(
-            `Chekdagi jami (${total}) hisoblangandan (${expected}) farq qiladi — biror pozitsiya noto‘g‘ri o‘qilgan bo‘lishi mumkin`,
-          );
+          warnings.push(t.totalDiffers(total, expected));
         }
       }
     }

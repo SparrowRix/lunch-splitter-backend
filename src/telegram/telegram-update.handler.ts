@@ -6,10 +6,11 @@ import { BillPaymentsService } from '../bills/bill-payments.service';
 import { BillViewService } from '../bills/bill-view.service';
 import { formatMoney } from '../bills/render/format';
 import { GroupsService, isTopicName, TelegramChat } from '../groups';
+import { DEFAULT_LANG, Lang, texts } from '../i18n';
 import { BillPublisherService } from './bill-publisher.service';
 import {
   buildMyAmountMessage,
-  CONFIRM_MESSAGES,
+  confirmMessage,
   myAmountStartPayload,
   paidCallbackData,
   payButton,
@@ -145,29 +146,35 @@ export class TelegramUpdateHandler {
   /** Кнопки «To‘ladim» и «Mening summam». Возвращает ответ на нажатие; null — кнопка не наша. */
   async onCallbackQuery(query: CallbackQuery): Promise<CallbackAnswer | null> {
     const myAmountBillId = parseMyAmountCallbackData(query.data);
-    if (myAmountBillId) return this.onMyAmountButton(myAmountBillId, query.from.id);
-
-    const billId = parsePaidCallbackData(query.data);
+    const billId = myAmountBillId ?? parsePaidCallbackData(query.data);
     if (!billId) return null;
+
+    // Ответ на нажатие и личные сообщения видит только нажавший — на его языке.
+    const lang = await this.groups.languageOf(query.from);
+    if (myAmountBillId) return this.onMyAmountButton(myAmountBillId, query.from.id, lang);
 
     const result = await this.payments.confirmByTelegramUser(billId, query.from.id);
     if (result === 'CONFIRMED') {
       await this.publisher.refreshCaption(billId);
-      await this.publisher.notifyPaid(billId, { telegramId: query.from.id });
+      await this.publisher.notifyPaid(billId, { telegramId: query.from.id }, lang);
     }
     // Нажато в личном сообщении «Mening summam» — там кнопка своя: ⛔ → ✅.
     if ((result === 'CONFIRMED' || result === 'ALREADY_PAID') && query.message?.chat.type === 'private') {
-      await this.markPrivatePaid(query.message, billId);
+      await this.markPrivatePaid(query.message, billId, lang);
     }
-    return { text: CONFIRM_MESSAGES[result] };
+    return { text: confirmMessage(result, lang) };
   }
 
-  private async markPrivatePaid(message: NonNullable<CallbackQuery['message']>, billId: string): Promise<void> {
+  private async markPrivatePaid(
+    message: NonNullable<CallbackQuery['message']>,
+    billId: string,
+    lang: Lang,
+  ): Promise<void> {
     if (!this.api || !('reply_markup' in message) || !message.reply_markup) return;
     const keyboard = message.reply_markup.inline_keyboard.map((row) =>
       row.map((button) =>
         'callback_data' in button && button.callback_data === paidCallbackData(billId)
-          ? payButton(billId, true)
+          ? payButton(billId, true, lang)
           : button,
       ),
     );
@@ -185,26 +192,26 @@ export class TelegramUpdateHandler {
    * Возвращает текст ответа, если сумму отправить не удалось или параметра нет.
    */
   async onPrivateStart(message: Message, payload: string | undefined): Promise<string> {
-    const greeting = 'Salom! Men tushlik cheklarini bo‘lishib hisoblayman. Meni ishxona guruhiga qo‘shing.';
+    const lang = message.from ? await this.groups.languageOf(message.from) : DEFAULT_LANG;
     const billId = parseMyAmountStartPayload(payload);
-    if (!billId || !message.from) return greeting;
-    const result = await this.sendMyAmount(billId, message.from.id);
-    return result.kind === 'SENT' ? '' : myAmountFailureText(result);
+    if (!billId || !message.from) return texts(lang).bot.greeting;
+    const result = await this.sendMyAmount(billId, message.from.id, lang);
+    return result.kind === 'SENT' ? '' : myAmountFailureText(result, lang);
   }
 
-  private async onMyAmountButton(billId: string, telegramUserId: number): Promise<CallbackAnswer> {
-    const result = await this.sendMyAmount(billId, telegramUserId);
-    if (result.kind === 'SENT') return { text: '📩 Summangiz botdan shaxsiy xabarda yuborildi' };
+  private async onMyAmountButton(billId: string, telegramUserId: number, lang: Lang): Promise<CallbackAnswer> {
+    const result = await this.sendMyAmount(billId, telegramUserId, lang);
+    if (result.kind === 'SENT') return { text: texts(lang).bot.myAmountSent };
     if (result.kind === 'CANNOT_MESSAGE') {
       const url = await this.links.startLink(myAmountStartPayload(billId)).catch(() => null);
       if (url) return { url };
-      return { text: 'Botga shaxsiy xabarda /start yozing, so‘ng tugmani qayta bosing', showAlert: true };
+      return { text: texts(lang).bot.startBotFirst, showAlert: true };
     }
-    return { text: myAmountFailureText(result), showAlert: result.kind === 'ALREADY_PAID' };
+    return { text: myAmountFailureText(result, lang), showAlert: result.kind === 'ALREADY_PAID' };
   }
 
   /** Отправляет участнику в личку его долю по чеку с кнопками копирования. */
-  private async sendMyAmount(billId: string, telegramUserId: number): Promise<MyAmountResult> {
+  private async sendMyAmount(billId: string, telegramUserId: number, lang: Lang): Promise<MyAmountResult> {
     let view;
     try {
       view = await this.bills.getBillView(billId);
@@ -218,10 +225,10 @@ export class TelegramUpdateHandler {
     if (participant.status === 'PAID') return { kind: 'ALREADY_PAID', amount: participant.amountDue };
     if (!this.api) return { kind: 'CANNOT_MESSAGE' };
 
-    const message = buildMyAmountMessage(view, participant);
+    const message = buildMyAmountMessage(view, participant, lang);
     const keyboard = new InlineKeyboard().copyText(message.amountButton.text, message.amountButton.copy);
     if (message.cardButton) keyboard.row().copyText(message.cardButton.text, message.cardButton.copy);
-    keyboard.row().add(payButton(billId, false));
+    keyboard.row().add(payButton(billId, false, lang));
     try {
       await this.api.sendMessage(telegramUserId, message.text, { parse_mode: 'HTML', reply_markup: keyboard });
       return { kind: 'SENT' };
@@ -250,18 +257,17 @@ export class TelegramUpdateHandler {
   }
 }
 
-function myAmountFailureText(result: Exclude<MyAmountResult, { kind: 'SENT' }>): string {
+function myAmountFailureText(result: Exclude<MyAmountResult, { kind: 'SENT' }>, lang: Lang): string {
+  const t = texts(lang).bot;
   switch (result.kind) {
     case 'ALREADY_PAID':
-      return `Siz bu chek uchun ${formatMoney(result.amount)} so‘m to‘lovni allaqachon tasdiqlagansiz`;
+      return t.alreadyPaidAmount(formatMoney(result.amount));
     case 'IS_PAYER':
-      return CONFIRM_MESSAGES.IS_PAYER;
     case 'NOT_PARTICIPANT':
-      return CONFIRM_MESSAGES.NOT_PARTICIPANT;
     case 'BILL_NOT_FOUND':
-      return CONFIRM_MESSAGES.BILL_NOT_FOUND;
+      return t.confirm[result.kind];
     case 'CANNOT_MESSAGE':
-      return 'Xabar yuborib bo‘lmadi, keyinroq urinib ko‘ring';
+      return t.cannotMessage;
   }
 }
 

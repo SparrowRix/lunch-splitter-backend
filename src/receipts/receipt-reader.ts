@@ -1,10 +1,14 @@
-export type ReceiptImageType = 'image/jpeg' | 'image/png' | 'image/webp';
+import { DEFAULT_LANG, ErrorCode, errorText } from '../i18n';
+
+export type ReceiptImageType ='image/jpeg' | 'image/png' | 'image/webp';
 
 export class ReceiptRecognitionError extends Error {
   constructor(
     message: string,
     /** unavailable — не настроено или сервис недоступен; unreadable — модель не справилась; refused — отказ модели. */
     readonly reason: 'unavailable' | 'unreadable' | 'refused',
+    /** Код текста для пользователя: API переводит его на язык человека. */
+    readonly code?: ErrorCode,
   ) {
     super(message);
     this.name = 'ReceiptRecognitionError';
@@ -26,14 +30,20 @@ export const RECEIPT_READER = Symbol('RECEIPT_READER');
 
 /** Одинаковые тексты ошибок для всех моделей (их видит пользователь Mini App). */
 export const READER_ERRORS = {
-  unreadableImage: () => new ReceiptRecognitionError('Rasmni o‘qib bo‘lmadi — boshqa rasm yuboring', 'unreadable'),
-  misconfigured: () => new ReceiptRecognitionError('Chekni o‘qish xizmati noto‘g‘ri sozlangan', 'unavailable'),
-  busy: () => new ReceiptRecognitionError('Xizmat band — birozdan so‘ng urinib ko‘ring', 'unavailable'),
-  down: () => new ReceiptRecognitionError('Chekni o‘qish xizmati vaqtincha ishlamayapti', 'unavailable'),
-  refused: () => new ReceiptRecognitionError('Bu rasmni o‘qib bo‘lmadi', 'refused'),
-  tooLong: () => new ReceiptRecognitionError('Chek juda uzun — qismlarga bo‘lib suratga oling', 'unreadable'),
-  unparsable: () => new ReceiptRecognitionError('Chekni o‘qib bo‘lmadi', 'unreadable'),
+  unreadableImage: () => readerError('RECEIPT_UNREADABLE_IMAGE', 'unreadable'),
+  misconfigured: () => readerError('RECEIPT_MISCONFIGURED', 'unavailable'),
+  busy: () => readerError('RECEIPT_BUSY', 'unavailable'),
+  down: () => readerError('RECEIPT_DOWN', 'unavailable'),
+  refused: () => readerError('RECEIPT_REFUSED', 'refused'),
+  tooLong: () => readerError('RECEIPT_TOO_LONG', 'unreadable'),
+  unparsable: () => readerError('RECEIPT_UNPARSABLE', 'unreadable'),
+  off: () => readerError('RECOGNITION_OFF', 'unavailable'),
 };
+
+/** message — по-узбекски (для логов и тестов); пользователю текст переводится по code. */
+function readerError(code: ErrorCode, reason: ReceiptRecognitionError['reason']): ReceiptRecognitionError {
+  return new ReceiptRecognitionError(errorText(DEFAULT_LANG, code), reason, code);
+}
 
 /** Инструкция для модели — общая для Claude и Gemini. */
 export const RECEIPT_PROMPT = `You read photos of restaurant and cafe receipts from Uzbekistan and extract them as data for a bill-splitting app.
