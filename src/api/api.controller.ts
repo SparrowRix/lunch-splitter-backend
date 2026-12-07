@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   Body,
+  ConflictException,
   Controller,
   Delete,
   ForbiddenException,
@@ -44,6 +45,8 @@ import {
   setLanguageSchema,
   SetPaymentStatusBody,
   setPaymentStatusSchema,
+  SettleBody,
+  settleSchema,
   ZodPipe,
 } from './schemas';
 
@@ -211,6 +214,26 @@ export class ApiController {
   async myBalance(@CurrentUser() auth: AuthUser) {
     const [myDebts, owedToMe] = await Promise.all([this.debts.myDebts(auth.userId), this.debts.owedToMe(auth.userId)]);
     return { myDebts, owedToMe };
+  }
+
+  /**
+   * «Hammasini to‘ladim»: все мои долги одному человеку разом, со взаимозачётом
+   * его долгов мне. Подписи затронутых чеков в группах обновляются.
+   */
+  @Post('debts/settle')
+  @HttpCode(200)
+  async settle(@CurrentUser() auth: AuthUser, @Body(new ZodPipe(settleSchema)) body: SettleBody) {
+    const outcome = await this.debts.settleWith(auth.userId, body.userId, body.expectedAmount, body.groupId);
+    switch (outcome.result) {
+      case 'NOTHING_TO_SETTLE':
+        throw new BadRequestException(localizedError('SETTLE_NOTHING'));
+      case 'OTHER_OWES_MORE':
+        throw new BadRequestException(localizedError('SETTLE_OTHER_OWES_MORE'));
+      case 'AMOUNT_CHANGED':
+        throw new ConflictException(localizedError('SETTLE_AMOUNT_CHANGED'));
+    }
+    for (const billId of outcome.billIds) await this.refreshCaption(billId);
+    return { transferred: outcome.transferred, offset: outcome.offset, bills: outcome.billIds.length };
   }
 
   /** «So‘nggi cheklar» группы — для главной. */

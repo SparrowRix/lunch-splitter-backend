@@ -370,6 +370,37 @@ describe('HTTP API Mini App (PostgreSQL + фейковый Bot API)', () => {
     expect((await call('GET', '/api/debts', auth(BEK))).json().myDebts[0].status).toBe('PENDING');
   });
 
+  it('«Hammasini to‘ladim»: все долги одному человеку разом, встречный долг зачитывается', async () => {
+    const { ali, bek } = await createLunch(); // Бек должен Али 52 900
+    const second = await call('POST', `/api/groups/${groupId}/bills`, auth(BEK), {
+      payer: { userId: bek },
+      payerCard: { number: '9860 1111 2222 3333' },
+      serviceFeePercent: 0,
+      items: [{ name: 'Плов', totalPrice: 20_000, shares: [{ participant: ali }] }],
+    });
+    expect(second.statusCode).toBe(201); // Али должен Беку 20 000
+
+    const debts = (await call('GET', '/api/debts', auth(BEK))).json();
+    expect(debts.myDebts[0]).toMatchObject({ payerId: ali, groupId });
+    expect(debts.owedToMe[0]).toMatchObject({ groupId, pendingAmount: 20_000 });
+
+    // Закрывает тот, кто должен больше; сумма должна совпасть с тем, что он видел.
+    const byCreditor = await call('POST', '/api/debts/settle', auth(ALI), { userId: bek, expectedAmount: 0 });
+    expect(byCreditor.statusCode).toBe(400);
+    const stale = await call('POST', '/api/debts/settle', auth(BEK), { userId: ali, expectedAmount: 52_900 });
+    expect(stale.statusCode).toBe(409);
+    expect(await prisma.billPayment.count({ where: { status: 'PENDING' } })).toBe(3);
+
+    api.editMessageCaption.mockClear();
+    const settled = await call('POST', '/api/debts/settle', auth(BEK), { userId: ali, groupId, expectedAmount: 32_900 });
+    expect(settled.statusCode).toBe(200);
+    expect(settled.json()).toEqual({ transferred: 32_900, offset: 20_000, bills: 2 });
+    expect(api.editMessageCaption).toHaveBeenCalledTimes(2);
+    // Остался только долг гостя Тимура.
+    expect(await prisma.billPayment.count({ where: { status: 'PENDING' } })).toBe(1);
+    expect((await call('POST', '/api/debts/settle', auth(BEK), { userId: ali, expectedAmount: 0 })).statusCode).toBe(400);
+  });
+
   it('правка чека: суммы пересчитаны, таблица заменена, оплата сохраняется только при той же сумме', async () => {
     const { response, ali, bek } = await createLunch();
     const billId = response.json().billId;

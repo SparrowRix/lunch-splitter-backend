@@ -49,6 +49,13 @@ export const createBillSchema = billCalculationSchema.extend({
 
 export const setPaymentStatusSchema = z.object({ status: z.enum(['PENDING', 'PAID']) });
 
+export const settleSchema = z.object({
+  userId: uuid,
+  groupId: uuid.optional(),
+  expectedAmount: z.number().int().min(0).max(1_000_000_000),
+});
+export type SettleBody = z.infer<typeof settleSchema>;
+
 export const setLanguageSchema = z.object({ language: z.enum(LANGS) });
 export type SetLanguageBody = z.infer<typeof setLanguageSchema>;
 

@@ -9,8 +9,10 @@ const LIMIT = 50;
 
 export interface MyDebt {
   billId: string;
+  groupId: string;
   groupTitle: string;
   createdAt: Date;
+  payerId: string;
   payerName: string;
   payerCardNumber: string | null;
   payerCardHolder: string | null;
@@ -25,6 +27,7 @@ export interface MyDebt {
 
 export interface OwedToMeBill {
   billId: string;
+  groupId: string;
   groupTitle: string;
   createdAt: Date;
   totalAmount: number;
@@ -67,8 +70,10 @@ export class DebtsService {
 
     return payments.map((p) => ({
       billId: p.billId,
+      groupId: p.bill.groupId,
       groupTitle: p.bill.group.title,
       createdAt: p.bill.createdAt,
+      payerId: p.bill.payerId,
       payerName: p.bill.payerName,
       payerCardNumber: decryptCardNumber(p.bill.payerCardNumber),
       payerCardHolder: p.bill.payerCardHolder,
@@ -100,6 +105,7 @@ export class DebtsService {
 
     return bills.map((bill) => ({
       billId: bill.id,
+      groupId: bill.groupId,
       groupTitle: bill.group.title,
       createdAt: bill.createdAt,
       totalAmount: bill.totalAmount,
@@ -118,7 +124,65 @@ export class DebtsService {
         })),
     }));
   }
+
+  /**
+   * Закрывает одним действием все мои долги одному человеку. Взаимозачёт: если и он
+   * должен мне (по чекам, где платил я), его долги закрываются тоже, а перевести
+   * нужно только разницу. Нажимает тот, кто должен больше (или поровну): отметить
+   * чужой долг «возвращён» может только плательщик чека — здесь это я сам.
+   * expectedAmount — сумма, которую человек видел на экране: если долги за это
+   * время изменились, ничего не трогаем.
+   */
+  async settleWith(
+    userId: string,
+    otherUserId: string,
+    expectedAmount: number,
+    groupId?: string,
+  ): Promise<SettleResult> {
+    if (otherUserId === userId) return { result: 'NOTHING_TO_SETTLE' };
+    return this.prisma.$transaction(async (tx) => {
+      const pending = { status: BillPaymentStatus.PENDING };
+      const [mine, theirs] = await Promise.all([
+        tx.billPayment.findMany({
+          where: { ...pending, userId, bill: { payerId: otherUserId, groupId } },
+          select: { id: true, billId: true, amountDue: true },
+        }),
+        tx.billPayment.findMany({
+          where: { ...pending, userId: otherUserId, bill: { payerId: userId, groupId } },
+          select: { id: true, billId: true, amountDue: true },
+        }),
+      ]);
+      if (mine.length === 0) return { result: 'NOTHING_TO_SETTLE' as const };
+      const iOwe = mine.reduce((acc, p) => acc + p.amountDue, 0);
+      const offset = theirs.reduce((acc, p) => acc + p.amountDue, 0);
+      if (offset > iOwe) return { result: 'OTHER_OWES_MORE' as const };
+      if (iOwe - offset !== expectedAmount) return { result: 'AMOUNT_CHANGED' as const };
+
+      const { count } = await tx.billPayment.updateMany({
+        where: { id: { in: [...mine, ...theirs].map((p) => p.id) }, ...pending },
+        data: { status: BillPaymentStatus.PAID, paidAt: new Date() },
+      });
+      // Кто-то успел отметить один из долгов — суммы уже другие, откатываемся.
+      if (count !== mine.length + theirs.length) throw new SettleRaceError();
+      return {
+        result: 'SETTLED' as const,
+        transferred: iOwe - offset,
+        offset,
+        billIds: [...new Set([...mine, ...theirs].map((p) => p.billId))],
+      };
+    }).catch((error: unknown) => {
+      if (error instanceof SettleRaceError) return { result: 'AMOUNT_CHANGED' as const };
+      throw error;
+    });
+  }
 }
+
+export type SettleResult =
+  | { result: 'NOTHING_TO_SETTLE' | 'OTHER_OWES_MORE' | 'AMOUNT_CHANGED' }
+  /** transferred — сколько переведено деньгами, offset — сколько зачтено встречным долгом. */
+  | { result: 'SETTLED'; transferred: number; offset: number; billIds: string[] };
+
+class SettleRaceError extends Error {}
 
 function daysAgo(now: Date, days: number): Date {
   return new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
