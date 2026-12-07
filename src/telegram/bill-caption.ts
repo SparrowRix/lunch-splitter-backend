@@ -39,11 +39,15 @@ export const CONFIRM_MESSAGES: Record<ConfirmPaymentResult, string> = texts(DEFA
  * (cardCopyButton).
  */
 export function buildBillCaption(view: BillView): string {
+  // Подпись видит вся группа — она на языке группы.
+  const all = texts(view.groupLang ?? DEFAULT_LANG);
+  const t = all.group;
   const header = [
-    `🍽 <b>Tushlik hisobi</b> · ${formatDate(view.createdAt)}${view.editedAt ? ' · ✏️ o‘zgartirildi' : ''}`,
+    `🍽 <b>${t.title}</b> · ${formatDate(view.createdAt)}${view.editedAt ? ` · ✏️ ${t.edited}` : ''}`,
     `💳 <b>${escapeHtml(view.payerName)}</b>${view.payerCardNumber ? `: ${formatCardNumber(view.payerCardNumber)}` : ''}`,
-    `Jami: <b>${formatMoney(view.totalAmount)} so‘m</b>`,
+    `${t.total}: <b>${formatMoney(view.totalAmount)} ${all.currency}</b>`,
   ].join('\n');
+  const line = (p: BillView['participants'][number]) => paymentStatusLine(p, t.guest);
 
   const debtors = view.participants.filter((p) => !p.isPayer);
   if (debtors.length === 0) return header;
@@ -52,21 +56,21 @@ export function buildBillCaption(view: BillView): string {
 
   const footer =
     pending.length === 0
-      ? '🎉 Hamma to‘ladi!'
-      : `To‘ladi: ${paid.length}/${debtors.length}. Pulni o‘tkazgach, «To‘ladim» tugmasini bosing.`;
+      ? t.allPaid
+      : t.paidProgress(paid.length, debtors.length);
   const build = (lines: string[]) => `${header}\n\n${lines.join('\n')}\n\n${footer}`;
 
   // Каждый участник строкой в порядке таблицы: ⛔ — ещё должен, ✅ — перевёл.
-  const full = build(debtors.map(paymentStatusLine));
+  const full = build(debtors.map(line));
   if (full.length <= CAPTION_LIMIT) return full;
 
   // Не влезает в лимит подписи: оплативших — одной строкой, должников — сколько влезет.
-  const paidSummary = paid.length > 0 ? [`✅ To‘lagan: ${paid.length} kishi`] : [];
+  const paidSummary = paid.length > 0 ? [t.paidSummary(paid.length)] : [];
   for (let shown = pending.length; shown >= 0; shown--) {
     const hidden = pending.length - shown;
     const caption = build([
-      ...pending.slice(0, shown).map(paymentStatusLine),
-      ...(hidden ? [`⛔ … va yana ${hidden} kishi`] : []),
+      ...pending.slice(0, shown).map(line),
+      ...(hidden ? [t.andMore(hidden)] : []),
       ...paidSummary,
     ]);
     if (caption.length <= CAPTION_LIMIT) return caption;
@@ -75,9 +79,9 @@ export function buildBillCaption(view: BillView): string {
 }
 
 /** «⛔ Dilya — 55 200» (ещё должен) или «✅ Bek — 48 300» (перевёл). */
-function paymentStatusLine(p: BillView['participants'][number]): string {
+function paymentStatusLine(p: BillView['participants'][number], guest: string): string {
   const mark = p.status === 'PAID' ? '✅' : '⛔';
-  return `${mark} ${escapeHtml(p.name)}${p.telegramId === null ? ' (mehmon)' : ''} — ${formatMoney(p.amountDue)}`;
+  return `${mark} ${escapeHtml(p.name)}${p.telegramId === null ? ` (${guest})` : ''} — ${formatMoney(p.amountDue)}`;
 }
 
 /** Квитанция в личку тому, кто нажал «To‘ladim»: кому, за что и сколько он перевёл. */

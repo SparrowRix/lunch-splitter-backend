@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { BillPaymentStatus } from '@prisma/client';
-import { DEFAULT_LANG, Lang, texts } from '../i18n';
+import { DEFAULT_LANG, Lang, resolveLang, texts } from '../i18n';
 import { PrismaService } from '../prisma';
 import { decryptCardNumber } from './card-vault';
 
@@ -23,6 +23,8 @@ export interface BillViewParticipant {
 export interface BillView {
   billId: string;
   groupId: string;
+  /** Язык группы: на нём таблица, подпись и кнопки под ней (по умолчанию узбекский). */
+  groupLang?: Lang;
   createdAt: Date;
   /** Чек исправляли после отправки — подпись в группе это показывает. */
   editedAt?: Date | null;
@@ -54,6 +56,7 @@ export class BillViewService {
       },
     });
     if (!bill) throw new NotFoundException('Чек не найден');
+    const groupLang = resolveLang(bill.group.language);
 
     const dishesByUser = new Map<string, DishShare[]>();
     for (const item of bill.items) {
@@ -73,6 +76,7 @@ export class BillViewService {
     return {
       billId: bill.id,
       groupId: bill.groupId,
+      groupLang,
       createdAt: bill.createdAt,
       editedAt: bill.editedAt,
       chatId: Number(bill.group.telegramChatId),
@@ -91,8 +95,8 @@ export class BillViewService {
         name: p.user.fullName,
         telegramId: p.user.telegramId === null ? null : Number(p.user.telegramId),
         isPayer: p.userId === bill.payerId,
-        // В таблице и подписи в группе — по-узбекски: сообщение там одно на всех.
-        dishes: dishLabels(dishesByUser.get(p.userId) ?? []),
+        // В таблице и подписи в группе — на языке группы: сообщение там одно на всех.
+        dishes: dishLabels(dishesByUser.get(p.userId) ?? [], groupLang),
         dishShares: dishesByUser.get(p.userId) ?? [],
         itemsAmount: p.itemsAmount,
         serviceFeeAmount: p.serviceFeeAmount,

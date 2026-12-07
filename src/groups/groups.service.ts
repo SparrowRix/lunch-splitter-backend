@@ -73,6 +73,11 @@ export class GroupsService {
     await this.prisma.user.update({ where: { id: userId }, data: { language } });
   }
 
+  /** Язык таблицы, подписи и кнопок в группе — его может выбрать любой участник. */
+  async setGroupLanguage(groupId: string, language: Lang): Promise<void> {
+    await this.prisma.group.update({ where: { id: groupId }, data: { language } });
+  }
+
   /** Отмечает пользователя активным участником группы Telegram. */
   async addMember(groupId: string, userId: string): Promise<void> {
     await this.prisma.groupMember.upsert({

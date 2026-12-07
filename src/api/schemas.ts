@@ -58,6 +58,10 @@ export const settleSchema = z.object({
 });
 export type SettleBody = z.infer<typeof settleSchema>;
 
+/** month — «2026-12»; пусто — текущий месяц по Ташкенту. */
+export const reportSchema = z.object({ month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).optional() });
+export type ReportBody = z.infer<typeof reportSchema>;
+
 export const setLanguageSchema = z.object({ language: z.enum(LANGS) });
 export type SetLanguageBody = z.infer<typeof setLanguageSchema>;
 

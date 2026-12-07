@@ -32,6 +32,7 @@ export const ERROR_CODES = [
   'RECEIPT_TOO_LONG',
   'RECEIPT_UNPARSABLE',
   'RECEIPT_IMAGE_GONE',
+  'REPORT_START_BOT',
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 export type ErrorParams = Record<string, string | number>;
@@ -60,6 +61,54 @@ export interface Texts {
     receiptTo: string;
     receiptFor: (date: string) => string;
     receiptAmount: string;
+  };
+  /** То, что видит вся группа: таблица-PNG, подпись, кнопки, ответы на команды. */
+  group: {
+    title: string;
+    payer: string;
+    card: string;
+    participant: string;
+    dishes: string;
+    service: (percent: string) => string;
+    toPay: string;
+    payerBadge: string;
+    serviceFee: (percent: string) => string;
+    total: string;
+    edited: string;
+    guest: string;
+    allPaid: string;
+    paidProgress: (paid: number, count: number) => string;
+    paidSummary: (count: number) => string;
+    andMore: (count: number) => string;
+    paidButton: string;
+    appButton: string;
+    myAmountButton: string;
+    cancelled: string;
+    openApp: string;
+    appNotConfigured: string;
+    obetiInTopic: string;
+    obetiAdminsOnly: string;
+    obetiDone: string;
+  };
+  /** Отчёт за месяц в Excel. */
+  report: {
+    fileName: (month: string) => string;
+    caption: (group: string, month: string) => string;
+    sheetPeople: string;
+    sheetBills: string;
+    person: string;
+    lunches: string;
+    spent: string;
+    timesPaid: string;
+    paidTotal: string;
+    stillOwes: string;
+    date: string;
+    payer: string;
+    billTotal: string;
+    eaters: string;
+    returned: string;
+    dishes: string;
+    totalRow: string;
   };
   receipt: {
     notReceipt: string;
@@ -101,6 +150,52 @@ const uz: Texts = {
     receiptFor: (date) => `Nima uchun: tushlik ${date}`,
     receiptAmount: 'Qancha',
   },
+  group: {
+    title: 'Tushlik hisobi',
+    payer: 'To‘lovchi',
+    card: 'Karta',
+    participant: 'Ishtirokchi',
+    dishes: 'Taomlar',
+    service: (percent) => `Xizmat ${percent}%`,
+    toPay: 'To‘lashi kerak',
+    payerBadge: 'to‘lovchi',
+    serviceFee: (percent) => `Xizmat haqi ${percent}%`,
+    total: 'Jami',
+    edited: 'o‘zgartirildi',
+    guest: 'mehmon',
+    allPaid: '🎉 Hamma to‘ladi!',
+    paidProgress: (paid, count) => `To‘ladi: ${paid}/${count}. Pulni o‘tkazgach, «To‘ladim» tugmasini bosing.`,
+    paidSummary: (count) => `✅ To‘lagan: ${count} kishi`,
+    andMore: (count) => `⛔ … va yana ${count} kishi`,
+    paidButton: 'To‘ladim',
+    appButton: '📱 Ilova',
+    myAmountButton: '📋 Mening summam',
+    cancelled: '❌ <b>Chek bekor qilindi</b>',
+    openApp: 'Yangi chek qo‘shish va qarzlarni ko‘rish uchun ilovani oching:',
+    appNotConfigured: 'Ilova hali sozlanmagan (MINI_APP_SHORT_NAME).',
+    obetiInTopic: 'Bu buyruqni cheklar yuboriladigan mavzu ichida yuboring.',
+    obetiAdminsOnly: 'Bu buyruq faqat guruh administratorlari uchun.',
+    obetiDone: 'Tayyor: tushlik cheklari endi shu mavzuga yuboriladi.',
+  },
+  report: {
+    fileName: (month) => `tushlik-${month}.xlsx`,
+    caption: (group, month) => `📊 ${group}: ${month} oyi hisoboti`,
+    sheetPeople: 'Odamlar',
+    sheetBills: 'Cheklar',
+    person: 'Ishtirokchi',
+    lunches: 'Tushliklar',
+    spent: 'Sarflagan, so‘m',
+    timesPaid: 'Necha marta to‘lagan',
+    paidTotal: 'To‘lagan cheklari, so‘m',
+    stillOwes: 'Hali qarzi, so‘m',
+    date: 'Sana',
+    payer: 'To‘lovchi',
+    billTotal: 'Jami, so‘m',
+    eaters: 'Ishtirokchilar',
+    returned: 'Qaytardi',
+    dishes: 'Taomlar',
+    totalRow: 'Jami',
+  },
   receipt: {
     notReceipt: 'Rasmda chek topilmadi',
     firstItemsOnly: (n) => `Faqat birinchi ${n} ta pozitsiya olindi`,
@@ -136,6 +231,7 @@ const uz: Texts = {
     RECEIPT_TOO_LONG: () => 'Chek juda uzun — qismlarga bo‘lib suratga oling',
     RECEIPT_UNPARSABLE: () => 'Chekni o‘qib bo‘lmadi',
     RECEIPT_IMAGE_GONE: () => 'Chek rasmi saqlanmagan yoki muddati o‘tgan',
+    REPORT_START_BOT: () => 'Bot sizga yoza olmaydi: botni oching, /start bosing va qayta urinib ko‘ring',
   },
 };
 
@@ -165,6 +261,52 @@ const ru: Texts = {
     receiptTo: 'Кому',
     receiptFor: (date) => `За что: обед ${date}`,
     receiptAmount: 'Сколько',
+  },
+  group: {
+    title: 'Счёт за обед',
+    payer: 'Плательщик',
+    card: 'Карта',
+    participant: 'Участник',
+    dishes: 'Блюда',
+    service: (percent) => `Сервис ${percent}%`,
+    toPay: 'К оплате',
+    payerBadge: 'плательщик',
+    serviceFee: (percent) => `Обслуживание ${percent}%`,
+    total: 'Итого',
+    edited: 'изменён',
+    guest: 'гость',
+    allPaid: '🎉 Все оплатили!',
+    paidProgress: (paid, count) => `Оплатили: ${paid}/${count}. После перевода нажмите «Оплатил».`,
+    paidSummary: (count) => `✅ Оплатили: ${count} чел.`,
+    andMore: (count) => `⛔ … и ещё ${count} чел.`,
+    paidButton: 'Оплатил',
+    appButton: '📱 Приложение',
+    myAmountButton: '📋 Моя сумма',
+    cancelled: '❌ <b>Чек отменён</b>',
+    openApp: 'Откройте приложение, чтобы добавить чек и посмотреть долги:',
+    appNotConfigured: 'Приложение ещё не настроено (MINI_APP_SHORT_NAME).',
+    obetiInTopic: 'Отправьте эту команду внутри темы, куда должны приходить чеки.',
+    obetiAdminsOnly: 'Эта команда только для администраторов группы.',
+    obetiDone: 'Готово: чеки за обед теперь приходят в эту тему.',
+  },
+  report: {
+    fileName: (month) => `obedy-${month}.xlsx`,
+    caption: (group, month) => `📊 ${group}: отчёт за ${month}`,
+    sheetPeople: 'Люди',
+    sheetBills: 'Чеки',
+    person: 'Участник',
+    lunches: 'Обедов',
+    spent: 'Потратил, сум',
+    timesPaid: 'Сколько раз платил',
+    paidTotal: 'Оплатил чеков, сум',
+    stillOwes: 'Ещё должен, сум',
+    date: 'Дата',
+    payer: 'Плательщик',
+    billTotal: 'Итого, сум',
+    eaters: 'Участников',
+    returned: 'Вернули',
+    dishes: 'Блюда',
+    totalRow: 'Итого',
   },
   receipt: {
     notReceipt: 'На фото не найден чек',
@@ -201,6 +343,7 @@ const ru: Texts = {
     RECEIPT_TOO_LONG: () => 'Чек слишком длинный — сфотографируйте по частям',
     RECEIPT_UNPARSABLE: () => 'Не удалось прочитать чек',
     RECEIPT_IMAGE_GONE: () => 'Фото чека не сохранено или срок его хранения истёк',
+    REPORT_START_BOT: () => 'Бот не может вам написать: откройте бота, нажмите /start и попробуйте снова',
   },
 };
 
@@ -230,6 +373,52 @@ const en: Texts = {
     receiptTo: 'To',
     receiptFor: (date) => `For: lunch on ${date}`,
     receiptAmount: 'Amount',
+  },
+  group: {
+    title: 'Lunch bill',
+    payer: 'Paid by',
+    card: 'Card',
+    participant: 'Person',
+    dishes: 'Dishes',
+    service: (percent) => `Service ${percent}%`,
+    toPay: 'To pay',
+    payerBadge: 'payer',
+    serviceFee: (percent) => `Service charge ${percent}%`,
+    total: 'Total',
+    edited: 'edited',
+    guest: 'guest',
+    allPaid: '🎉 Everyone has paid!',
+    paidProgress: (paid, count) => `Paid: ${paid}/${count}. After the transfer, tap “I paid”.`,
+    paidSummary: (count) => `✅ Paid: ${count}`,
+    andMore: (count) => `⛔ … and ${count} more`,
+    paidButton: 'I paid',
+    appButton: '📱 App',
+    myAmountButton: '📋 My amount',
+    cancelled: '❌ <b>Bill cancelled</b>',
+    openApp: 'Open the app to add a bill and see the debts:',
+    appNotConfigured: 'The app is not set up yet (MINI_APP_SHORT_NAME).',
+    obetiInTopic: 'Send this command inside the topic where the bills should go.',
+    obetiAdminsOnly: 'This command is for group administrators only.',
+    obetiDone: 'Done: lunch bills will now be posted in this topic.',
+  },
+  report: {
+    fileName: (month) => `lunch-${month}.xlsx`,
+    caption: (group, month) => `📊 ${group}: report for ${month}`,
+    sheetPeople: 'People',
+    sheetBills: 'Bills',
+    person: 'Person',
+    lunches: 'Lunches',
+    spent: 'Spent, UZS',
+    timesPaid: 'Times paid',
+    paidTotal: 'Bills paid, UZS',
+    stillOwes: 'Still owes, UZS',
+    date: 'Date',
+    payer: 'Paid by',
+    billTotal: 'Total, UZS',
+    eaters: 'People',
+    returned: 'Paid back',
+    dishes: 'Dishes',
+    totalRow: 'Total',
   },
   receipt: {
     notReceipt: 'No receipt found in the photo',
@@ -266,6 +455,7 @@ const en: Texts = {
     RECEIPT_TOO_LONG: () => 'The receipt is too long — photograph it in parts',
     RECEIPT_UNPARSABLE: () => 'Could not read the receipt',
     RECEIPT_IMAGE_GONE: () => 'The receipt photo was not saved or has expired',
+    REPORT_START_BOT: () => 'The bot cannot message you: open the bot, press /start and try again',
   },
 };
 

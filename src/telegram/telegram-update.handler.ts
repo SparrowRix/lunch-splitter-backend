@@ -6,7 +6,7 @@ import { BillPaymentsService } from '../bills/bill-payments.service';
 import { BillViewService } from '../bills/bill-view.service';
 import { formatMoney } from '../bills/render/format';
 import { GroupsService, isTopicName, TelegramChat } from '../groups';
-import { DEFAULT_LANG, Lang, texts } from '../i18n';
+import { DEFAULT_LANG, Lang, resolveLang, texts } from '../i18n';
 import { BillPublisherService } from './bill-publisher.service';
 import {
   buildMyAmountMessage,
@@ -92,25 +92,22 @@ export class TelegramUpdateHandler {
   async onObetiCommand(message: Message): Promise<string | null> {
     const chat = asGroupChat(message.chat);
     if (!chat || !message.from) return null;
-    if (!message.is_topic_message || message.message_thread_id === undefined) {
-      return 'Bu buyruqni cheklar yuboriladigan mavzu ichida yuboring.';
-    }
-    if (!(await this.isAdmin(chat.id, message.from.id))) {
-      return 'Bu buyruq faqat guruh administratorlari uchun.';
-    }
+    // Ответ видит вся группа — он на языке группы.
+    const t = texts(resolveLang((await this.groups.findByChatId(chat.id))?.language)).group;
+    if (!message.is_topic_message || message.message_thread_id === undefined) return t.obetiInTopic;
+    if (!(await this.isAdmin(chat.id, message.from.id))) return t.obetiAdminsOnly;
     await this.groups.setObetiThread(chat, message.message_thread_id);
-    return 'Tayyor: tushlik cheklari endi shu mavzuga yuboriladi.';
+    return t.obetiDone;
   }
 
   /** /app в группе — ссылка на Mini App этой группы. */
-  async onAppCommand(message: Message): Promise<{ text: string; url?: string } | null> {
+  async onAppCommand(message: Message): Promise<{ text: string; url?: string; button?: string } | null> {
     const chat = asGroupChat(message.chat);
     if (!chat) return null;
     const group = await this.groups.upsertGroup(chat);
     const url = await this.links.groupLink(group.id);
-    return url
-      ? { text: 'Yangi chek qo‘shish va qarzlarni ko‘rish uchun ilovani oching:', url }
-      : { text: 'Ilova hali sozlanmagan (MINI_APP_SHORT_NAME).' };
+    const t = texts(resolveLang(group.language)).group;
+    return url ? { text: t.openApp, url, button: t.appButton } : { text: t.appNotConfigured };
   }
 
   /** Бота добавили в группу: запоминаем группу, добавившего и администраторов. */

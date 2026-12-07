@@ -6,6 +6,7 @@ import { CardsService } from './cards.service';
 import { BillsService } from './bills.service';
 import { DebtsService } from './debts.service';
 import { GroupHistoryService } from './group-history.service';
+import { GroupReportService } from './report/group-report.service';
 
 @Module({
   providers: [
@@ -15,9 +16,11 @@ import { GroupHistoryService } from './group-history.service';
     DebtsService,
     CardsService,
     GroupHistoryService,
+    GroupReportService,
     CardEncryptionService,
   ],
   exports: [
+    GroupReportService,
     BillsService,
     BillViewService,
     BillPaymentsService,

@@ -32,6 +32,7 @@ describe('HTTP API Mini App (PostgreSQL + фейковый Bot API)', () => {
     editMessageCaption: jest.fn(),
     editMessageMedia: jest.fn(),
     deleteMessage: jest.fn(),
+    sendDocument: jest.fn(),
     getChatMember: jest.fn(),
     getChatAdministrators: jest.fn(),
     getMe: jest.fn(),
@@ -190,7 +191,7 @@ describe('HTTP API Mini App (PostgreSQL + фейковый Bot API)', () => {
     const body = response.json();
     expect(body.user.fullName).toBe('Ali Valiyev');
     expect(body.startGroupId).toBe(groupId);
-    expect(body.groups).toEqual([{ id: groupId, title: 'Ofis' }]);
+    expect(body.groups).toEqual([{ id: groupId, title: 'Ofis', language: 'uz' }]);
     expect(api.getChatMember).toHaveBeenCalledWith(CHAT_ID, ALI.id);
 
     // Повторно в Telegram уже не ходим.
@@ -369,6 +370,45 @@ describe('HTTP API Mini App (PostgreSQL + фейковый Bot API)', () => {
     // Плательщик может снять ошибочную отметку.
     await call('PUT', `/api/bills/${billId}/payments/${bek}`, auth(ALI), { status: 'PENDING' });
     expect((await call('GET', '/api/debts', auth(BEK))).json().myDebts[0].status).toBe('PENDING');
+  });
+
+  it('язык группы: меняет любой участник; подпись и кнопки в группе — на этом языке', async () => {
+    const { response } = await createLunch();
+    const billId = response.json().billId;
+    expect((await call('GET', '/api/me', auth(ALI))).json().groups).toEqual([{ id: groupId, title: 'Ofis', language: 'uz' }]);
+
+    expect((await call('PUT', `/api/groups/${groupId}/language`, auth(STRANGER), { language: 'ru' })).statusCode).toBe(403);
+    expect((await call('PUT', `/api/groups/${groupId}/language`, auth(BEK), { language: 'xx' })).statusCode).toBe(400);
+    const changed = await call('PUT', `/api/groups/${groupId}/language`, auth(BEK), { language: 'ru' });
+    expect(changed.json()).toEqual({ language: 'ru' });
+    expect((await call('GET', '/api/me', auth(ALI))).json().groups[0].language).toBe('ru');
+
+    // Уже отправленный чек переходит на новый язык при следующем обновлении подписи.
+    await call('POST', `/api/bills/${billId}/pay`, auth(BEK));
+    const [, , options] = api.editMessageCaption.mock.calls[0];
+    expect(options.caption).toContain('<b>Счёт за обед</b>');
+    expect(options.caption).toContain('Оплатили: 1/2');
+    expect(options.caption).toContain('Timur (гость)');
+    expect(options.reply_markup.inline_keyboard[0][0].text).toBe('Оплатил');
+    expect(options.reply_markup.inline_keyboard[1][0].text).toBe('📋 Моя сумма');
+  });
+
+  it('отчёт за месяц: бот присылает Excel в личку тому, кто запросил', async () => {
+    await createLunch();
+    api.sendDocument.mockResolvedValue({ message_id: 1 });
+    expect((await call('POST', `/api/groups/${groupId}/report`, auth(STRANGER), {})).statusCode).toBe(403);
+    expect((await call('POST', `/api/groups/${groupId}/report`, auth(ALI), { month: '2026-13' })).statusCode).toBe(400);
+
+    const sent = await call('POST', `/api/groups/${groupId}/report`, auth(ALI), {});
+    expect(sent.statusCode).toBe(200);
+    expect(sent.json()).toMatchObject({ sent: true, bills: 1 });
+    const [chat, , options] = api.sendDocument.mock.calls[0];
+    expect(chat).toBe(ALI.id);
+    expect(options.caption).toContain('Ofis');
+
+    // В другом месяце чеков нет — отчёт пустой, но приходит.
+    const empty = await call('POST', `/api/groups/${groupId}/report`, auth(ALI), { month: '2020-01' });
+    expect(empty.json()).toEqual({ sent: true, month: '2020-01', bills: 0 });
   });
 
   it('фото чека: сохраняется при распознавании, прикрепляется к чеку, видно участникам, удаляется по сроку', async () => {

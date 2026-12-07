@@ -20,6 +20,8 @@ model Group {
   title          String   @db.VarChar(255)
   // message_thread_id темы «Obeti»; сюда бот отправляет итоговые таблицы.
   obetiThreadId  Int?     @map("obeti_thread_id")
+  // Язык того, что видит вся группа (таблица, подпись, кнопки): uz | ru | en; null — uz.
+  language       String?  @db.VarChar(2)
   createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 

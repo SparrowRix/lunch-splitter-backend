@@ -39,7 +39,7 @@ export class TelegramBotRunner implements OnApplicationBootstrap, OnModuleDestro
       if (!reply) return;
       await ctx.reply(reply.text, {
         message_thread_id: ctx.message?.message_thread_id,
-        reply_markup: reply.url ? new InlineKeyboard().url('📱 Ilovani ochish', reply.url) : undefined,
+        reply_markup: reply.url ? new InlineKeyboard().url(reply.button ?? '📱 Ilova', reply.url) : undefined,
       });
     });
     bot.on('message', (ctx) => this.handler.onGroupMessage(ctx.message));

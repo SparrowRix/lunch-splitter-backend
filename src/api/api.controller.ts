@@ -24,6 +24,7 @@ import {
   CARD_ORDER,
   DebtsService,
   GroupHistoryService,
+  GroupReportService,
   MAX_CARDS_PER_USER,
   RECENT_BILLS_DEFAULT,
   SplitResult,
@@ -32,7 +33,7 @@ import {
   toSavedCard,
 } from '../bills';
 import { GroupAccessService, GroupsService, isUuid } from '../groups';
-import { Lang, localizedError, texts } from '../i18n';
+import { Lang, localizedError, resolveLang, texts } from '../i18n';
 import { PrismaService } from '../prisma';
 import { ReceiptImageStore, ReceiptRecognitionService } from '../receipts';
 import { BillPublisherService } from '../telegram';
@@ -41,6 +42,8 @@ import {
   billCalculationSchema,
   CreateBillBody,
   createBillSchema,
+  ReportBody,
+  reportSchema,
   SetLanguageBody,
   setLanguageSchema,
   SetPaymentStatusBody,
@@ -67,6 +70,7 @@ export class ApiController {
     private readonly publisher: BillPublisherService,
     private readonly recognition: ReceiptRecognitionService,
     private readonly images: ReceiptImageStore,
+    private readonly reports: GroupReportService,
   ) {}
 
   /** Кто я, мои группы и группа, из которой открыто приложение. */
@@ -96,7 +100,12 @@ export class ApiController {
       user: { id: user.id, fullName: user.fullName, ...cardsOf(user.cards) },
       // Язык интерфейса: выбранный в Mini App, иначе язык Telegram, иначе узбекский.
       language: auth.language,
-      groups: user.memberships.map((m) => ({ id: m.group.id, title: m.group.title })),
+      // language — язык таблицы и подписи в самой группе (не интерфейса Mini App).
+      groups: user.memberships.map((m) => ({
+        id: m.group.id,
+        title: m.group.title,
+        language: resolveLang(m.group.language),
+      })),
       startGroupId,
       // Без ключа Anthropic Mini App прячет кнопку «Chekni skanerlash».
       features: { receiptRecognition: this.recognition.enabled },
@@ -111,6 +120,42 @@ export class ApiController {
   ): Promise<{ language: Lang }> {
     await this.groups.setLanguage(auth.userId, body.language);
     return { language: body.language };
+  }
+
+  /**
+   * Язык сообщений бота в группе (таблица, подпись, кнопки). Меняет любой участник;
+   * действует на новые чеки и на обновления уже отправленных.
+   */
+  @Put('groups/:groupId/language')
+  async setGroupLanguage(
+    @CurrentUser() auth: AuthUser,
+    @Param('groupId') groupId: string,
+    @Body(new ZodPipe(setLanguageSchema)) body: SetLanguageBody,
+  ): Promise<{ language: Lang }> {
+    const group = await this.access.assertMember(groupId, auth);
+    await this.groups.setGroupLanguage(group.id, body.language);
+    return { language: body.language };
+  }
+
+  /** Отчёт группы за месяц в Excel: бот присылает файл в личку. */
+  @Post('groups/:groupId/report')
+  @HttpCode(200)
+  async report(
+    @CurrentUser() auth: AuthUser,
+    @Param('groupId') groupId: string,
+    @Body(new ZodPipe(reportSchema)) body: ReportBody,
+  ) {
+    const group = await this.access.assertMember(groupId, auth);
+    const report = await this.reports.monthReport(group.id, body.month, auth.language);
+    const t = texts(auth.language).report;
+    const sent = await this.publisher.sendFile(
+      auth.telegramId,
+      report.file,
+      t.fileName(report.month),
+      t.caption(group.title, report.month),
+    );
+    if (!sent) throw new BadRequestException(localizedError('REPORT_START_BOT'));
+    return { sent: true, month: report.month, bills: report.bills };
   }
 
   /** Участники группы и запомненные гости — для выбора едоков и плательщика. */
@@ -195,10 +240,10 @@ export class ApiController {
   @Delete('bills/:billId')
   async remove(@CurrentUser() auth: AuthUser, @Param('billId', ParseUUIDPipe) billId: string) {
     await this.access.assertMember(await this.history.billGroupId(billId), auth);
-    const { chatId, summaryMessageId } = await this.bills.deleteBill(billId, auth.userId);
+    const { chatId, summaryMessageId, groupLanguage } = await this.bills.deleteBill(billId, auth.userId);
     if (summaryMessageId !== null) {
       await this.publisher
-        .retract(chatId, summaryMessageId)
+        .retract(chatId, summaryMessageId, resolveLang(groupLanguage))
         .catch((error) => this.logger.warn(`Чек ${billId} удалён, но сообщение в группе осталось: ${String(error)}`));
     }
     return { deleted: true };

@@ -3,15 +3,12 @@ import { Api, GrammyError, InlineKeyboard, InputFile } from 'grammy';
 import { BillViewService } from '../bills/bill-view.service';
 import { renderBillTable } from '../bills/render/bill-table.renderer';
 import { BillView } from '../bills/bill-view.service';
-import { DEFAULT_LANG, Lang } from '../i18n';
+import { DEFAULT_LANG, Lang, texts } from '../i18n';
 import {
   buildBillCaption,
   buildPaidReceipt,
-  CANCELLED_CAPTION,
   cardCopyButton,
-  MY_AMOUNT_BUTTON_TEXT,
   myAmountCallbackData,
-  PAID_BUTTON_TEXT,
   paidCallbackData,
 } from './bill-caption';
 import { MiniAppLinkService } from './mini-app-link.service';
@@ -85,17 +82,32 @@ export class BillPublisherService {
    * Чек удалили: убираем таблицу из группы. Своё сообщение бот удаляет только
    * первые 48 часов — позже помечаем его отменённым и снимаем кнопки.
    */
-  async retract(chatId: number, messageId: number): Promise<void> {
+  async retract(chatId: number, messageId: number, lang: Lang = DEFAULT_LANG): Promise<void> {
     if (!this.api) return;
     try {
       await this.api.deleteMessage(chatId, messageId);
     } catch (error) {
       if (error instanceof GrammyError && /message to delete not found/i.test(error.description)) return;
       await this.api.editMessageCaption(chatId, messageId, {
-        caption: CANCELLED_CAPTION,
+        caption: texts(lang).group.cancelled,
         parse_mode: 'HTML',
         reply_markup: new InlineKeyboard(),
       });
+    }
+  }
+
+  /**
+   * Файл человеку в личку (отчёт Excel). false — бот не может ему написать:
+   * человек ещё не открывал бота.
+   */
+  async sendFile(telegramId: number, data: Buffer, fileName: string, caption: string): Promise<boolean> {
+    const api = this.requireApi();
+    try {
+      await api.sendDocument(telegramId, new InputFile(data, fileName), { caption });
+      return true;
+    } catch (error) {
+      if (error instanceof GrammyError && (error.error_code === 403 || /chat not found/i.test(error.description))) return false;
+      throw error;
     }
   }
 
@@ -154,12 +166,14 @@ export class BillPublisherService {
    */
   private async keyboard(view: BillView): Promise<InlineKeyboard> {
     const allPaid = view.participants.every((p) => p.isPayer || p.status === 'PAID');
+    // Кнопки под таблицей общие для группы — надписи на языке группы.
+    const t = texts(view.groupLang ?? DEFAULT_LANG).group;
     const keyboard = new InlineKeyboard();
-    if (!allPaid) keyboard.text(PAID_BUTTON_TEXT, paidCallbackData(view.billId));
+    if (!allPaid) keyboard.text(t.paidButton, paidCallbackData(view.billId));
     const link = await this.links.groupLink(view.groupId).catch(() => null);
-    if (link) keyboard.url(APP_BUTTON_TEXT, link);
+    if (link) keyboard.url(t.appButton, link);
     if (!allPaid) {
-      keyboard.row().text(MY_AMOUNT_BUTTON_TEXT, myAmountCallbackData(view.billId));
+      keyboard.row().text(t.myAmountButton, myAmountCallbackData(view.billId));
     }
     const card = allPaid ? null : cardCopyButton(view.payerCardNumber);
     if (card) keyboard.row().copyText(card.text, card.copy);
@@ -167,4 +181,5 @@ export class BillPublisherService {
   }
 }
 
-export const APP_BUTTON_TEXT = '📱 Ilova';
+/** Надпись по умолчанию (узбекский); в группе с другим языком — texts(lang).group.appButton. */
+export const APP_BUTTON_TEXT = texts(DEFAULT_LANG).group.appButton;

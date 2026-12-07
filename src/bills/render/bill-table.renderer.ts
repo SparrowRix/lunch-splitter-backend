@@ -1,6 +1,7 @@
 import { createCanvas, GlobalFonts, SKRSContext2D } from '@napi-rs/canvas';
 import { formatCardNumber } from '../domain';
 import { BillView } from '../bill-view.service';
+import { DEFAULT_LANG, texts } from '../../i18n';
 import { formatDate, formatMoney, formatPercent } from './format';
 
 // DejaVu Sans покрывает кириллицу и узбекскую латиницу (oʻ, gʻ) и не зависит от
@@ -49,6 +50,9 @@ const MAX_DISH_LINES = 2;
 /** Рисует итоговую таблицу чека в PNG. */
 export function renderBillTable(view: BillView): Buffer {
   registerFonts();
+  // Таблицу видит вся группа — подписи на языке группы.
+  const all = texts(view.groupLang ?? DEFAULT_LANG);
+  const t = all.group;
 
   const measureCanvas = createCanvas(10, 10);
   const measure = measureCanvas.getContext('2d');
@@ -75,19 +79,19 @@ export function renderBillTable(view: BillView): Buffer {
 
   // Заголовок
   let y = PAD + 30;
-  text(ctx, 'Tushlik hisobi', PAD + 20, y, `bold 30px ${FONT_BOLD}`, COLORS.text);
+  text(ctx, t.title, PAD + 20, y, `bold 30px ${FONT_BOLD}`, COLORS.text);
   text(ctx, formatDate(view.createdAt), COL.total, y, `20px ${FONT}`, COLORS.muted, 'right');
 
   // Плашка плательщика
   y += 26;
   const boxY = y;
   roundRect(ctx, PAD + 20, boxY, WIDTH - 2 * PAD - 40, 112, 14, COLORS.accentSoft);
-  text(ctx, 'To‘lovchi', PAD + 40, boxY + 32, `16px ${FONT}`, COLORS.accent);
+  text(ctx, t.payer, PAD + 40, boxY + 32, `16px ${FONT}`, COLORS.accent);
   text(ctx, view.payerName, PAD + 40, boxY + 62, `bold 24px ${FONT_BOLD}`, COLORS.text);
   const cardLine = [view.payerCardHolder, view.payerCardBank].filter(Boolean).join(' · ');
   if (cardLine) text(ctx, cardLine, PAD + 40, boxY + 92, `16px ${FONT}`, COLORS.muted);
   if (view.payerCardNumber) {
-    text(ctx, 'Karta', COL.total - 4, boxY + 32, `16px ${FONT}`, COLORS.accent, 'right');
+    text(ctx, t.card, COL.total - 4, boxY + 32, `16px ${FONT}`, COLORS.accent, 'right');
     text(ctx, formatCardNumber(view.payerCardNumber), COL.total - 4, boxY + 66, `bold 28px ${FONT_BOLD}`, COLORS.text, 'right');
   }
 
@@ -98,10 +102,10 @@ export function renderBillTable(view: BillView): Buffer {
   const headerFont = `bold 15px ${FONT_BOLD}`;
   const headerY = y + 28;
   text(ctx, '№', COL.index, headerY, headerFont, COLORS.muted);
-  text(ctx, 'Ishtirokchi', COL.name, headerY, headerFont, COLORS.muted);
-  text(ctx, 'Taomlar', COL.items, headerY, headerFont, COLORS.muted, 'right');
-  text(ctx, `Xizmat ${formatPercent(view.serviceFeePercent)}%`, COL.fee, headerY, headerFont, COLORS.muted, 'right');
-  text(ctx, 'To‘lashi kerak', COL.total, headerY, headerFont, COLORS.muted, 'right');
+  text(ctx, t.participant, COL.name, headerY, headerFont, COLORS.muted);
+  text(ctx, t.dishes, COL.items, headerY, headerFont, COLORS.muted, 'right');
+  text(ctx, t.service(formatPercent(view.serviceFeePercent)), COL.fee, headerY, headerFont, COLORS.muted, 'right');
+  text(ctx, t.toPay, COL.total, headerY, headerFont, COLORS.muted, 'right');
   y += tableHeaderHeight;
 
   // Строки
@@ -117,7 +121,7 @@ export function renderBillTable(view: BillView): Buffer {
     text(ctx, name, COL.name, nameY, ctx.font, COLORS.text);
     if (p.isPayer) {
       const nameWidth = ctx.measureText(name).width;
-      text(ctx, 'to‘lovchi', COL.name + nameWidth + 10, nameY, `14px ${FONT}`, COLORS.accent);
+      text(ctx, t.payerBadge, COL.name + nameWidth + 10, nameY, `14px ${FONT}`, COLORS.accent);
     }
     dishLines.forEach((line, k) => {
       text(ctx, line, COL.name, nameY + 6 + (k + 1) * DISH_LINE - 4, `15px ${FONT}`, COLORS.muted);
@@ -140,15 +144,15 @@ export function renderBillTable(view: BillView): Buffer {
   // Итоги
   y += 36;
   const totalsLabelX = COL.fee;
-  text(ctx, 'Taomlar', totalsLabelX, y, `17px ${FONT}`, COLORS.muted, 'right');
+  text(ctx, t.dishes, totalsLabelX, y, `17px ${FONT}`, COLORS.muted, 'right');
   text(ctx, formatMoney(view.subtotal), COL.total, y, `18px ${FONT}`, COLORS.text, 'right');
   y += 30;
-  text(ctx, `Xizmat haqi ${formatPercent(view.serviceFeePercent)}%`, totalsLabelX, y, `17px ${FONT}`, COLORS.muted, 'right');
+  text(ctx, t.serviceFee(formatPercent(view.serviceFeePercent)), totalsLabelX, y, `17px ${FONT}`, COLORS.muted, 'right');
   text(ctx, formatMoney(view.serviceFeeAmount), COL.total, y, `18px ${FONT}`, COLORS.text, 'right');
   y += 18;
   roundRect(ctx, PAD + 20, y, WIDTH - 2 * PAD - 40, 52, 12, COLORS.accentSoft);
-  text(ctx, 'Jami', COL.name, y + 35, `bold 22px ${FONT_BOLD}`, COLORS.accent);
-  text(ctx, `${formatMoney(view.totalAmount)} so‘m`, COL.total, y + 35, `bold 24px ${FONT_BOLD}`, COLORS.text, 'right');
+  text(ctx, t.total, COL.name, y + 35, `bold 22px ${FONT_BOLD}`, COLORS.accent);
+  text(ctx, `${formatMoney(view.totalAmount)} ${all.currency}`, COL.total, y + 35, `bold 24px ${FONT_BOLD}`, COLORS.text, 'right');
 
   return canvas.toBuffer('image/png');
 }

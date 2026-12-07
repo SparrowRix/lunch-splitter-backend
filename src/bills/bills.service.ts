@@ -154,11 +154,18 @@ export class BillsService {
    * Удаляет чек со всеми долями и долгами (тот, кто создал, или плательщик).
    * Возвращает, где лежит сообщение с таблицей, — чтобы убрать его из группы.
    */
-  async deleteBill(billId: string, actorUserId: string): Promise<{ chatId: number; summaryMessageId: number | null }> {
+  async deleteBill(
+    billId: string,
+    actorUserId: string,
+  ): Promise<{ chatId: number; summaryMessageId: number | null; groupLanguage: string | null }> {
     return this.prisma.$transaction(async (tx) => {
       const bill = await this.lockEditable(tx, billId, actorUserId);
       await tx.bill.delete({ where: { id: billId } });
-      return { chatId: Number(bill.group.telegramChatId), summaryMessageId: bill.summaryMessageId };
+      return {
+        chatId: Number(bill.group.telegramChatId),
+        summaryMessageId: bill.summaryMessageId,
+        groupLanguage: bill.group.language,
+      };
     });
   }
 
