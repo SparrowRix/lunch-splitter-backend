@@ -244,6 +244,8 @@ describe('HTTP API Mini App (PostgreSQL + фейковый Bot API)', () => {
       ['Bek', false],
       ['Timur', true],
     ]);
+    // lunchCount — сколько раз обедал с группой: по нему Mini App показывает частых первыми.
+    expect(members.members.map((m: { lunchCount: number }) => m.lunchCount)).toEqual([1, 1, 1]);
     expect(members.members[0]).toMatchObject({
       isMe: true,
       card: { number: '8600123456789012', bank: 'Kapitalbank' },

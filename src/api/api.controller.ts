@@ -169,6 +169,14 @@ export class ApiController {
       include: { user: { include: { cards: CARDS_QUERY } } },
       orderBy: [{ isGroupMember: 'desc' }, { user: { fullName: 'asc' } }],
     });
+    // Сколько раз человек обедал с группой за последнее время — Mini App показывает
+    // частых первыми: в большой группе обычно ходит одна и та же компания.
+    const lunches = await this.prisma.billPayment.groupBy({
+      by: ['userId'],
+      where: { bill: { groupId: group.id, createdAt: { gte: new Date(Date.now() - FREQUENT_DAYS * DAY_MS) } } },
+      _count: { _all: true },
+    });
+    const lunchCount = new Map(lunches.map((row) => [row.userId, row._count._all]));
     return {
       group: { id: group.id, title: group.title, hasObetiTopic: group.obetiThreadId !== null },
       members: members.map((m) => ({
@@ -177,6 +185,7 @@ export class ApiController {
         username: m.user.username,
         isGuest: !m.isGroupMember,
         isMe: m.userId === auth.userId,
+        lunchCount: lunchCount.get(m.userId) ?? 0,
         ...cardsOf(m.user.cards),
       })),
     };
@@ -378,6 +387,9 @@ function cardsOf(cards: Parameters<typeof toSavedCard>[0][]) {
 }
 
 const PUBLISH_WAIT_MS = 12_000;
+/** За сколько дней считаются обеды для «часто выходящих». */
+const FREQUENT_DAYS = 90;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms).unref());
