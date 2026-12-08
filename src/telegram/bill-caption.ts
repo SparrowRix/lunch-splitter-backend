@@ -191,6 +191,22 @@ export function buildMyAmountMessage(
   };
 }
 
+/**
+ * Приветствие бота в группе, куда его добавили: что он делает и как начать.
+ * photo — распознавание чеков включено; isAdmin — бот уже администратор (иначе
+ * просим сделать его администратором: так он видит вступления и выходы).
+ */
+export function buildWelcome(
+  t: { welcome: string; welcomePhoto: string; welcomeStart: string; welcomeAdmin: string },
+  options: { photo: boolean; isAdmin: boolean },
+): string {
+  return [
+    `${t.welcome}${options.photo ? ` ${t.welcomePhoto}` : ''}`,
+    t.welcomeStart,
+    ...(options.isAdmin ? [] : [t.welcomeAdmin]),
+  ].join('\n\n');
+}
+
 /** Кнопка «Farq to‘g‘irlandi» под личным сообщением о разнице после правки чека. */
 export function adjustmentCallbackData(billId: string): string {
   return `adj:${billId}`;

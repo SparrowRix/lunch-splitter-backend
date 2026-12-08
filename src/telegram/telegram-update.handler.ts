@@ -7,8 +7,10 @@ import { BillViewService } from '../bills/bill-view.service';
 import { formatMoney } from '../bills/render/format';
 import { GroupsService, isTopicName, TelegramChat } from '../groups';
 import { DEFAULT_LANG, Lang, resolveLang, texts } from '../i18n';
+import { ReceiptRecognitionService } from '../receipts/receipt-recognition.service';
 import { BillPublisherService } from './bill-publisher.service';
 import {
+  buildWelcome,
   buildMyAmountMessage,
   confirmMessage,
   myAmountStartPayload,
@@ -59,6 +61,7 @@ export class TelegramUpdateHandler {
     private readonly publisher: BillPublisherService,
     private readonly bills: BillViewService,
     private readonly links: MiniAppLinkService,
+    private readonly recognition: ReceiptRecognitionService,
     @Inject(TELEGRAM_API) private readonly api: Api | null,
   ) {
     this.topicName = config.get<string>('OBETI_TOPIC_NAME') ?? 'Obeti';
@@ -141,14 +144,35 @@ export class TelegramUpdateHandler {
     const status = update.new_chat_member.status;
     if (status !== 'member' && status !== 'administrator') return;
 
-    await this.groups.upsertGroup(chat);
+    const group = await this.groups.upsertGroup(chat);
     await this.groups.upsertMember(chat, update.from);
     if (!this.api) return;
+    // Здороваемся один раз — когда бота добавили, а не когда его сделали администратором.
+    const before = update.old_chat_member.status;
+    if (before === 'left' || before === 'kicked') {
+      await this.greetGroup(chat, group, status === 'administrator');
+    }
     try {
       const admins = await this.api.getChatAdministrators(chat.id);
       for (const admin of admins) await this.groups.upsertMember(chat, admin.user);
     } catch (error) {
       this.logger.warn(`Не удалось получить администраторов «${chat.title}»: ${String(error)}`);
+    }
+  }
+
+  /**
+   * Приветствие в группе: что бот делает и как начать, с кнопкой Mini App. На языке
+   * группы (у новой — узбекский). Не отправилось (нет прав писать) — не страшно.
+   */
+  private async greetGroup(chat: TelegramChat, group: { id: string; language: string | null }, isAdmin: boolean): Promise<void> {
+    if (!this.api) return;
+    const t = texts(resolveLang(group.language)).group;
+    const text = buildWelcome(t, { photo: this.recognition.enabled, isAdmin });
+    try {
+      const url = await this.links.groupLink(group.id).catch(() => null);
+      await this.api.sendMessage(chat.id, text, url ? { reply_markup: new InlineKeyboard().url(t.appButton, url) } : {});
+    } catch (error) {
+      this.logger.warn(`Приветствие в «${chat.title}» не отправлено: ${String(error)}`);
     }
   }
 

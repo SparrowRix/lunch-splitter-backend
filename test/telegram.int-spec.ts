@@ -5,6 +5,7 @@ import type { ChatMemberUpdated, Message, User } from 'grammy/types';
 import { BillsService } from '../src/bills';
 import { GroupsService } from '../src/groups';
 import { PrismaModule, PrismaService } from '../src/prisma';
+import { buildWelcome } from '../src/telegram/bill-caption';
 import {
   BillPublisherService,
   TELEGRAM_API,
@@ -90,6 +91,31 @@ describe('Telegram-бот (PostgreSQL + фейковый Bot API)', () => {
     });
     expect(group.title).toBe('Ofis');
     expect(group.members.map((m) => m.user.fullName).sort()).toEqual(['Ali Valiyev', 'Bek', 'Dilya']);
+
+    // Бот здоровается в группе; он не администратор — просит сделать его им.
+    const [chatId, text] = api.sendMessage.mock.calls[0];
+    expect(chatId).toBe(CHAT.id);
+    expect(text).toContain('👋 Salom!');
+    expect(text).toContain('Boshlash uchun «📱 Ilova» tugmasini bosing.');
+    expect(text).toContain('Meni administrator qiling');
+    // Распознавание чеков в тестах выключено — чтение с фото не обещаем.
+    expect(text).not.toContain('rasmidan');
+
+    // Сделали администратором — второй раз не здоровается.
+    await handler.onMyChatMember({
+      chat: CHAT,
+      from: BEK,
+      date: 0,
+      old_chat_member: { status: 'member', user: BOT },
+      new_chat_member: { status: 'administrator', user: BOT },
+    } as ChatMemberUpdated);
+    expect(api.sendMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it('текст приветствия: чтение с фото — только когда оно включено; администратору — без просьбы', () => {
+    const t = { welcome: 'Salom.', welcomePhoto: 'Rasm.', welcomeStart: 'Boshlash.', welcomeAdmin: 'Admin.' };
+    expect(buildWelcome(t, { photo: true, isAdmin: true })).toBe('Salom. Rasm.\n\nBoshlash.');
+    expect(buildWelcome(t, { photo: false, isAdmin: false })).toBe('Salom.\n\nBoshlash.\n\nAdmin.');
   });
 
   it('сообщения пополняют состав; вышедший участник помечается неактивным', async () => {

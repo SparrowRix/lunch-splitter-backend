@@ -93,6 +93,11 @@ export interface Texts {
     difference: string;
     /** «Kiritdi: Jovid» — кто внёс чек, если не плательщик. */
     createdBy: string;
+    /** Приветствие, когда бота добавили в группу (buildWelcome). */
+    welcome: string;
+    welcomePhoto: string;
+    welcomeStart: string;
+    welcomeAdmin: string;
     allPaid: string;
     paidProgress: (paid: number, count: number) => string;
     paidSummary: (count: number) => string;
@@ -190,6 +195,10 @@ const uz: Texts = {
     guest: 'mehmon',
     difference: 'farq',
     createdBy: 'Kiritdi',
+    welcome: '👋 Salom! Men tushlik chekini bo‘lib, kim kimga qancha qarzligini hisoblab beraman.',
+    welcomePhoto: 'Chekni rasmidan o‘qiy olaman.',
+    welcomeStart: 'Boshlash uchun «📱 Ilova» tugmasini bosing.',
+    welcomeAdmin: 'Meni administrator qiling — shunda guruh a’zolarini ko‘raman.',
     allPaid: '🎉 Hamma to‘ladi!',
     paidProgress: (paid, count) => `To‘ladi: ${paid}/${count}. Pulni o‘tkazgach, «To‘ladim» tugmasini bosing.`,
     paidSummary: (count) => `✅ To‘lagan: ${count} kishi`,
@@ -316,6 +325,10 @@ const ru: Texts = {
     guest: 'гость',
     difference: 'разница',
     createdBy: 'Внёс',
+    welcome: '👋 Привет! Я делю чек за обед и считаю, кто кому сколько должен.',
+    welcomePhoto: 'Умею читать чек с фото.',
+    welcomeStart: 'Чтобы начать, нажмите кнопку «📱 Приложение».',
+    welcomeAdmin: 'Сделайте меня администратором — тогда я увижу участников группы.',
     allPaid: '🎉 Все оплатили!',
     paidProgress: (paid, count) => `Оплатили: ${paid}/${count}. После перевода нажмите «Оплатил».`,
     paidSummary: (count) => `✅ Оплатили: ${count} чел.`,
@@ -442,6 +455,10 @@ const en: Texts = {
     guest: 'guest',
     difference: 'difference',
     createdBy: 'Entered by',
+    welcome: '👋 Hi! I split the lunch bill and work out who owes whom.',
+    welcomePhoto: 'I can read the receipt from a photo.',
+    welcomeStart: 'To get started, tap the “📱 App” button.',
+    welcomeAdmin: 'Make me an administrator so I can see the group members.',
     allPaid: '🎉 Everyone has paid!',
     paidProgress: (paid, count) => `Paid: ${paid}/${count}. After the transfer, tap “I paid”.`,
     paidSummary: (count) => `✅ Paid: ${count}`,
