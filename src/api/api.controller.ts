@@ -53,6 +53,8 @@ import {
   setPaymentStatusSchema,
   SettleBody,
   settleSchema,
+  SetTopicBody,
+  setTopicSchema,
   ZodPipe,
 } from './schemas';
 
@@ -139,6 +141,30 @@ export class ApiController {
     const group = await this.access.assertMember(groupId, auth);
     await this.groups.setGroupLanguage(group.id, body.language);
     return { language: body.language };
+  }
+
+  /** Темы группы-форума, которые знает бот, и та, куда сейчас уходят чеки (null — сам чат). */
+  @Get('groups/:groupId/topics')
+  async topics(@CurrentUser() auth: AuthUser, @Param('groupId') groupId: string) {
+    const group = await this.access.assertMember(groupId, auth);
+    return this.groups.topics(group.id);
+  }
+
+  /**
+   * Куда слать чеки: тема из известных или null — сам чат. Как и язык группы, это
+   * настройка на всех; меняет любой участник.
+   */
+  @Put('groups/:groupId/topic')
+  async setTopic(
+    @CurrentUser() auth: AuthUser,
+    @Param('groupId') groupId: string,
+    @Body(new ZodPipe(setTopicSchema)) body: SetTopicBody,
+  ) {
+    const group = await this.access.assertMember(groupId, auth);
+    if (!(await this.groups.chooseTopic(group.id, body.threadId))) {
+      throw new BadRequestException(localizedError('TOPIC_UNKNOWN'));
+    }
+    return this.groups.topics(group.id);
   }
 
   /** Отчёт группы за месяц в Excel: бот присылает файл в личку. */

@@ -98,12 +98,59 @@ export class GroupsService {
     });
   }
 
-  async setObetiThread(chat: TelegramChat, threadId: number): Promise<void> {
+  /**
+   * Тема для чеков. pinned — её выбрали сами (команда /obeti): тогда бот больше не
+   * переключается на тему с названием «Obeti».
+   */
+  async setObetiThread(chat: TelegramChat, threadId: number, pinned = false): Promise<void> {
     await this.prisma.group.upsert({
       where: { telegramChatId: BigInt(chat.id) },
-      create: { telegramChatId: BigInt(chat.id), title: chat.title, obetiThreadId: threadId },
-      update: { title: chat.title, obetiThreadId: threadId },
+      create: { telegramChatId: BigInt(chat.id), title: chat.title, obetiThreadId: threadId, topicPinned: pinned },
+      update: { title: chat.title, obetiThreadId: threadId, ...(pinned ? { topicPinned: true } : {}) },
     });
+  }
+
+  /** Запоминает тему форума (или её новое название) — для выбора в настройках. */
+  async rememberTopic(chat: TelegramChat, threadId: number, name: string): Promise<void> {
+    const group = await this.upsertGroup(chat);
+    const trimmed = name.trim().slice(0, 255);
+    if (!trimmed) return;
+    await this.prisma.groupTopic.upsert({
+      where: { groupId_threadId: { groupId: group.id, threadId } },
+      create: { groupId: group.id, threadId, name: trimmed },
+      update: { name: trimmed },
+    });
+  }
+
+  /** Известные боту темы группы и та, куда сейчас уходят чеки (null — сам чат). */
+  async topics(groupId: string): Promise<{ current: number | null; topics: { threadId: number; name: string }[] }> {
+    const group = await this.prisma.group.findUniqueOrThrow({
+      where: { id: groupId },
+      include: { topics: { orderBy: { name: 'asc' } } },
+    });
+    return {
+      current: group.obetiThreadId,
+      topics: group.topics.map((topic) => ({ threadId: topic.threadId, name: topic.name })),
+    };
+  }
+
+  /**
+   * Выбор из настроек Mini App: тема из известных или null — сам чат («General»).
+   * false — такой темы бот не знает.
+   */
+  async chooseTopic(groupId: string, threadId: number | null): Promise<boolean> {
+    if (threadId !== null) {
+      const known = await this.prisma.groupTopic.count({ where: { groupId, threadId } });
+      if (known === 0) return false;
+    }
+    await this.prisma.group.update({ where: { id: groupId }, data: { obetiThreadId: threadId, topicPinned: true } });
+    return true;
+  }
+
+  /** Тема пропала (удалили): чеки снова идут в сам чат, тема убирается из списка. */
+  async forgetTopic(groupId: string, threadId: number): Promise<void> {
+    await this.prisma.groupTopic.deleteMany({ where: { groupId, threadId } });
+    await this.prisma.group.updateMany({ where: { id: groupId, obetiThreadId: threadId }, data: { obetiThreadId: null } });
   }
 
   /**

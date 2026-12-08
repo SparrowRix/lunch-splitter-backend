@@ -49,6 +49,8 @@ export class TelegramUpdateHandler {
   private readonly topicName: string;
   /** chatId:userId → когда участник последний раз записан; чтобы не писать в БД на каждое сообщение. */
   private readonly seenMembers = new Map<string, number>();
+  /** chatId:threadId → название темы, уже записанное в базу. */
+  private readonly seenTopics = new Map<string, string>();
 
   constructor(
     config: ConfigService,
@@ -85,9 +87,12 @@ export class TelegramUpdateHandler {
       message.forum_topic_created?.name ??
       message.forum_topic_edited?.name ??
       (message.is_topic_message ? message.reply_to_message?.forum_topic_created?.name : undefined);
+    // Список тем Bot API не отдаёт — запоминаем каждую, чьё название увидели.
+    if (topicName) await this.rememberTopic(chat, threadId, topicName);
     if (isTopicName(topicName, this.topicName)) {
       const group = await this.groups.findByChatId(chat.id);
-      if (group?.obetiThreadId !== threadId) {
+      // Тему для чеков уже выбрали сами — по названию её не подменяем.
+      if (group?.obetiThreadId !== threadId && !group?.topicPinned) {
         await this.groups.setObetiThread(chat, threadId);
         this.logger.log(`Тема «${this.topicName}» в «${chat.title}»: thread ${threadId}`);
       }
@@ -105,8 +110,18 @@ export class TelegramUpdateHandler {
     const t = texts(resolveLang((await this.groups.findByChatId(chat.id))?.language)).group;
     if (!message.is_topic_message || message.message_thread_id === undefined) return t.obetiInTopic;
     if (!(await this.isAdmin(chat.id, message.from.id))) return t.obetiAdminsOnly;
-    await this.groups.setObetiThread(chat, message.message_thread_id);
+    await this.groups.setObetiThread(chat, message.message_thread_id, true);
+    const name = message.reply_to_message?.forum_topic_created?.name;
+    if (name) await this.rememberTopic(chat, message.message_thread_id, name);
     return t.obetiDone;
+  }
+
+  /** Тему с тем же названием повторно в базу не пишем: сообщений в теме много. */
+  private async rememberTopic(chat: TelegramChat, threadId: number, name: string): Promise<void> {
+    const key = `${chat.id}:${threadId}`;
+    if (this.seenTopics.get(key) === name) return;
+    await this.groups.rememberTopic(chat, threadId, name);
+    this.seenTopics.set(key, name);
   }
 
   /** /app в группе — ссылка на Mini App этой группы. */

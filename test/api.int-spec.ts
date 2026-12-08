@@ -398,6 +398,30 @@ describe('HTTP API Mini App (PostgreSQL + фейковый Bot API)', () => {
     expect(options.reply_markup.inline_keyboard[1][0].text).toBe('📋 Моя сумма');
   });
 
+  it('тема для чеков: список известных тем и выбор из настроек — любому участнику группы', async () => {
+    await call('GET', '/api/me', auth(BEK, groupId));
+    await prisma.groupTopic.createMany({
+      data: [
+        { groupId, threadId: 5, name: 'Obeti' },
+        { groupId, threadId: 8, name: 'Cheklar' },
+      ],
+    });
+    const url = `/api/groups/${groupId}`;
+    expect((await call('GET', `${url}/topics`, auth(BEK))).json()).toEqual({
+      current: 5,
+      topics: [
+        { threadId: 8, name: 'Cheklar' },
+        { threadId: 5, name: 'Obeti' },
+      ],
+    });
+    expect((await call('GET', `${url}/topics`, auth(STRANGER))).statusCode).toBe(403);
+    expect((await call('PUT', `${url}/topic`, auth(BEK), { threadId: 77 })).statusCode).toBe(400);
+    expect((await call('PUT', `${url}/topic`, auth(BEK), { threadId: 8 })).json().current).toBe(8);
+    // null — слать в сам чат.
+    expect((await call('PUT', `${url}/topic`, auth(BEK), { threadId: null })).json().current).toBeNull();
+    expect((await prisma.group.findUniqueOrThrow({ where: { id: groupId } })).topicPinned).toBe(true);
+  });
+
   it('отчёт за месяц: бот присылает Excel в личку тому, кто запросил', async () => {
     await createLunch();
     api.sendDocument.mockResolvedValue({ message_id: 1 });

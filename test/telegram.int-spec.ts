@@ -3,6 +3,7 @@ import { Test } from '@nestjs/testing';
 import { GrammyError } from 'grammy';
 import type { ChatMemberUpdated, Message, User } from 'grammy/types';
 import { BillsService } from '../src/bills';
+import { GroupsService } from '../src/groups';
 import { PrismaModule, PrismaService } from '../src/prisma';
 import {
   BillPublisherService,
@@ -28,6 +29,7 @@ describe('Telegram-бот (PostgreSQL + фейковый Bot API)', () => {
   let publisher: BillPublisherService;
   let bills: BillsService;
   let close: () => Promise<void>;
+  let moduleRefGet: <T>(token: new (...args: never[]) => T) => T;
   const api = {
     sendPhoto: jest.fn(),
     editMessageCaption: jest.fn(),
@@ -51,6 +53,7 @@ describe('Telegram-бот (PostgreSQL + фейковый Bot API)', () => {
     handler = moduleRef.get(TelegramUpdateHandler);
     publisher = moduleRef.get(BillPublisherService);
     bills = moduleRef.get(BillsService);
+    moduleRefGet = (token) => moduleRef.get(token, { strict: false });
     close = () => moduleRef.close();
   });
 
@@ -268,6 +271,54 @@ describe('Telegram-бот (PostgreSQL + фейковый Bot API)', () => {
       Array.from({ length: 5 }, () => handler.onCallbackQuery({ id: 'q', from: BEK, chat_instance: 'c', data: `paid:${billId}` })),
     );
     expect(results.filter((r) => r?.text?.startsWith('✅'))).toHaveLength(1);
+  });
+
+  it('темы форума: бот запоминает увиденные, чеки идут в выбранную; удалённая тема — в сам чат', async () => {
+    const groups = moduleRefGet(GroupsService);
+    await handler.onGroupMessage(message(ALI, { message_thread_id: 30, forum_topic_created: { name: 'Cheklar', icon_color: 1 } }));
+    // О теме, созданной до бота, он узнаёт из первого сообщения в ней.
+    await handler.onGroupMessage(
+      message(BEK, {
+        message_thread_id: 31,
+        is_topic_message: true,
+        text: 'salom',
+        reply_to_message: { forum_topic_created: { name: 'Umumiy gap', icon_color: 1 } } as Message['reply_to_message'],
+      }),
+    );
+    const group = await prisma.group.findUniqueOrThrow({ where: { telegramChatId: BigInt(CHAT.id) } });
+    expect(await groups.topics(group.id)).toEqual({
+      current: null,
+      topics: [
+        { threadId: 30, name: 'Cheklar' },
+        { threadId: 31, name: 'Umumiy gap' },
+      ],
+    });
+
+    expect(await groups.chooseTopic(group.id, 99)).toBe(false);
+    expect(await groups.chooseTopic(group.id, 30)).toBe(true);
+    // Выбор сделан руками: тема с названием «Obeti» его больше не перебивает.
+    await handler.onGroupMessage(message(ALI, { message_thread_id: 40, forum_topic_created: { name: 'Obeti', icon_color: 1 } }));
+    expect((await groups.topics(group.id)).current).toBe(30);
+
+    const ali = await userByTg(ALI);
+    const create = () =>
+      bills.createBill({
+        groupId: group.id,
+        payer: { userId: ali.id },
+        payerCard: { number: '8600123456789012' },
+        serviceFeePercent: 0,
+        items: [{ name: 'Choy', totalPrice: 5_000, shares: [{ participant: ali.id }] }],
+      });
+    await publisher.publish((await create()).billId);
+    expect(api.sendPhoto.mock.calls[0][2].message_thread_id).toBe(30);
+
+    // Тему удалили: чек всё равно доходит — в сам чат, а тема забывается.
+    api.sendPhoto.mockRejectedValueOnce(
+      new GrammyError('400', { ok: false, error_code: 400, description: 'Bad Request: message thread not found' }, 'sendPhoto', {}),
+    );
+    await publisher.publish((await create()).billId);
+    expect(api.sendPhoto.mock.calls[2][2]).not.toHaveProperty('message_thread_id');
+    expect(await groups.topics(group.id)).toMatchObject({ current: null, topics: [{ name: 'Obeti' }, { name: 'Umumiy gap' }] });
   });
 
   it('чужие callback-кнопки игнорирует; без темы «Obeti» чек уходит в сам чат; группа переживает превращение в супергруппу', async () => {

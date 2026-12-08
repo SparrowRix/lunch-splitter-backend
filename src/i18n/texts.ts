@@ -36,6 +36,7 @@ export const ERROR_CODES = [
   'RECEIPT_UNPARSABLE',
   'RECEIPT_IMAGE_GONE',
   'REPORT_START_BOT',
+  'TOPIC_UNKNOWN',
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 export type ErrorParams = Record<string, string | number>;
@@ -261,6 +262,7 @@ const uz: Texts = {
     RECEIPT_UNPARSABLE: () => 'Chekni o‘qib bo‘lmadi',
     RECEIPT_IMAGE_GONE: () => 'Chek rasmi saqlanmagan yoki muddati o‘tgan',
     REPORT_START_BOT: () => 'Bot sizga yoza olmaydi: botni oching, /start bosing va qayta urinib ko‘ring',
+    TOPIC_UNKNOWN: () => 'Bot bu mavzuni bilmaydi. Mavzu ichida biror xabar yozing va qayta urinib ko‘ring',
   },
 };
 
@@ -386,6 +388,7 @@ const ru: Texts = {
     RECEIPT_UNPARSABLE: () => 'Не удалось прочитать чек',
     RECEIPT_IMAGE_GONE: () => 'Фото чека не сохранено или срок его хранения истёк',
     REPORT_START_BOT: () => 'Бот не может вам написать: откройте бота, нажмите /start и попробуйте снова',
+    TOPIC_UNKNOWN: () => 'Бот не знает эту тему. Напишите в ней любое сообщение и попробуйте снова',
   },
 };
 
@@ -511,6 +514,7 @@ const en: Texts = {
     RECEIPT_UNPARSABLE: () => 'Could not read the receipt',
     RECEIPT_IMAGE_GONE: () => 'The receipt photo was not saved or has expired',
     REPORT_START_BOT: () => 'The bot cannot message you: open the bot, press /start and try again',
+    TOPIC_UNKNOWN: () => 'The bot does not know this topic. Post any message in it and try again',
   },
 };
 

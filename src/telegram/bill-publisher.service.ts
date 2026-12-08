@@ -3,6 +3,7 @@ import { Api, GrammyError, InlineKeyboard, InputFile } from 'grammy';
 import { BillViewService } from '../bills/bill-view.service';
 import { renderBillTable } from '../bills/render/bill-table.renderer';
 import { BillView } from '../bills/bill-view.service';
+import { GroupsService } from '../groups';
 import { DEFAULT_LANG, Lang, texts } from '../i18n';
 import {
   adjustmentCallbackData,
@@ -24,6 +25,7 @@ export class BillPublisherService {
     @Inject(TELEGRAM_API) private readonly api: Api | null,
     private readonly bills: BillViewService,
     private readonly links: MiniAppLinkService,
+    private readonly groups: GroupsService,
   ) {}
 
   /**
@@ -35,12 +37,23 @@ export class BillPublisherService {
     const api = this.requireApi();
     const view = await this.bills.getBillView(billId);
 
-    const message = await api.sendPhoto(view.chatId, new InputFile(renderBillTable(view), 'tushlik.png'), {
-      ...(view.threadId === null ? {} : { message_thread_id: view.threadId }),
-      caption: buildBillCaption(view),
-      parse_mode: 'HTML',
-      reply_markup: await this.keyboard(view),
-    });
+    const send = async (threadId: number | null) =>
+      api.sendPhoto(view.chatId, new InputFile(renderBillTable(view), 'tushlik.png'), {
+        ...(threadId === null ? {} : { message_thread_id: threadId }),
+        caption: buildBillCaption(view),
+        parse_mode: 'HTML',
+        reply_markup: await this.keyboard(view),
+      });
+    let message;
+    try {
+      message = await send(view.threadId);
+    } catch (error) {
+      // Тему удалили: чек не должен пропасть — шлём в сам чат и забываем тему.
+      if (view.threadId === null || !(error instanceof GrammyError) || !/thread not found/i.test(error.description)) throw error;
+      this.logger.warn(`Темы ${view.threadId} в группе ${view.groupId} больше нет — чек ${billId} отправлен в сам чат`);
+      await this.groups.forgetTopic(view.groupId, view.threadId);
+      message = await send(null);
+    }
     await this.bills.setSummaryMessageId(billId, message.message_id);
     return message.message_id;
   }

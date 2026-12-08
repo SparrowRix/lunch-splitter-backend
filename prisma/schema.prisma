@@ -20,6 +20,9 @@ model Group {
   title          String   @db.VarChar(255)
   // message_thread_id темы «Obeti»; сюда бот отправляет итоговые таблицы.
   obetiThreadId  Int?     @map("obeti_thread_id")
+  // Куда слать чеки, выбрали сами (в настройках Mini App или командой /obeti): тогда
+  // бот больше не переключается на тему «Obeti» по её названию.
+  topicPinned    Boolean  @default(false) @map("topic_pinned")
   // Язык того, что видит вся группа (таблица, подпись, кнопки): uz | ru | en; null — uz.
   language       String?  @db.VarChar(2)
   createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
@@ -27,8 +30,24 @@ model Group {
 
   members GroupMember[]
   bills   Bill[]
+  topics  GroupTopic[]
 
   @@map("groups")
+}
+
+// Темы группы-форума, которые бот видел. Bot API не отдаёт список тем: бот узнаёт о
+// теме, когда её создают, переименовывают или в ней пишут. Из них в настройках
+// выбирают, куда слать чеки.
+model GroupTopic {
+  groupId   String   @map("group_id") @db.Uuid
+  threadId  Int      @map("thread_id")
+  name      String   @db.VarChar(255)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  group Group @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@id([groupId, threadId])
+  @@map("group_topics")
 }
 
 // Человек, который может есть или платить. Участник Telegram (telegramId задан)
