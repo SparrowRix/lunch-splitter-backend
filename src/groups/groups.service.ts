@@ -106,6 +106,20 @@ export class GroupsService {
     });
   }
 
+  /**
+   * Обычная группа стала супергруппой — Telegram выдал чату новый id. Переносим его
+   * в ту же запись группы; если новая запись уже успела появиться (бот увидел
+   * сообщение в супергруппе раньше), оставляем как есть.
+   */
+  async migrateChat(oldChatId: number, newChatId: number): Promise<void> {
+    const taken = await this.prisma.group.findUnique({ where: { telegramChatId: BigInt(newChatId) } });
+    if (taken) return;
+    await this.prisma.group.updateMany({
+      where: { telegramChatId: BigInt(oldChatId) },
+      data: { telegramChatId: BigInt(newChatId) },
+    });
+  }
+
   async findByChatId(chatId: number): Promise<Group | null> {
     return this.prisma.group.findUnique({ where: { telegramChatId: BigInt(chatId) } });
   }

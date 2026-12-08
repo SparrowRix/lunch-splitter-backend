@@ -6,7 +6,6 @@ import { BillsService } from '../src/bills';
 import { PrismaModule, PrismaService } from '../src/prisma';
 import {
   BillPublisherService,
-  ObetiTopicMissingError,
   TELEGRAM_API,
   TelegramModule,
   TelegramUpdateHandler,
@@ -271,7 +270,7 @@ describe('Telegram-бот (PostgreSQL + фейковый Bot API)', () => {
     expect(results.filter((r) => r?.text?.startsWith('✅'))).toHaveLength(1);
   });
 
-  it('чужие callback-кнопки игнорирует; без темы «Obeti» публиковать некуда', async () => {
+  it('чужие callback-кнопки игнорирует; без темы «Obeti» чек уходит в сам чат; группа переживает превращение в супергруппу', async () => {
     expect(await handler.onCallbackQuery({ id: 'q', from: BEK, chat_instance: 'c', data: 'something' })).toBeNull();
 
     await handler.onGroupMessage(message(ALI, { text: 'salom' }));
@@ -284,6 +283,17 @@ describe('Telegram-бот (PostgreSQL + фейковый Bot API)', () => {
       serviceFeePercent: 0,
       items: [{ name: 'Choy', totalPrice: 5_000, shares: [{ participant: ali.id }] }],
     });
-    await expect(publisher.publish(billId)).rejects.toBeInstanceOf(ObetiTopicMissingError);
+    // Обычная группа или форум без темы «Obeti»: таблица уходит в чат без message_thread_id.
+    await publisher.publish(billId);
+    const [chatId, , options] = api.sendPhoto.mock.calls[0];
+    expect(chatId).toBe(CHAT.id);
+    expect(options).not.toHaveProperty('message_thread_id');
+
+    // Группу сделали супергруппой — id чата сменился, группа и её чеки те же.
+    const NEW_CHAT_ID = -1003333333333;
+    await handler.onGroupMessage(message(ALI, { migrate_to_chat_id: NEW_CHAT_ID }));
+    const moved = await prisma.group.findUniqueOrThrow({ where: { id: group.id } });
+    expect(Number(moved.telegramChatId)).toBe(NEW_CHAT_ID);
+    expect(await prisma.group.count()).toBe(1);
   });
 });

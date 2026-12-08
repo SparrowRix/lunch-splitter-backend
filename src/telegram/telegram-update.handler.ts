@@ -67,6 +67,14 @@ export class TelegramUpdateHandler {
     const chat = asGroupChat(message.chat);
     if (!chat) return;
 
+    // Обычную группу превратили в супергруппу: у чата новый id, а группа та же —
+    // иначе чеки и долги остались бы привязаны к чату, которого больше нет.
+    if (message.migrate_to_chat_id !== undefined) {
+      await this.groups.migrateChat(chat.id, message.migrate_to_chat_id);
+      this.logger.log(`Группа «${chat.title}» стала супергруппой: ${chat.id} → ${message.migrate_to_chat_id}`);
+      return;
+    }
+
     if (message.from) await this.rememberMember(chat, message.from);
     for (const user of message.new_chat_members ?? []) await this.groups.upsertMember(chat, user);
     if (message.left_chat_member) await this.groups.markLeft(chat.id, message.left_chat_member.id);

@@ -16,15 +16,6 @@ import {
 import { MiniAppLinkService } from './mini-app-link.service';
 import { TELEGRAM_API } from './telegram.constants';
 
-export class ObetiTopicMissingError extends Error {
-  constructor() {
-    super(
-      'Тема «Obeti» в группе ещё не известна боту: отправьте /obeti внутри темы или переименуйте/создайте тему заново',
-    );
-    this.name = 'ObetiTopicMissingError';
-  }
-}
-
 @Injectable()
 export class BillPublisherService {
   private readonly logger = new Logger(BillPublisherService.name);
@@ -35,14 +26,17 @@ export class BillPublisherService {
     private readonly links: MiniAppLinkService,
   ) {}
 
-  /** Отправляет таблицу чека в тему «Obeti» с кнопкой «To‘ladim» и запоминает message_id. */
+  /**
+   * Отправляет таблицу чека в группу с кнопкой «To‘ladim» и запоминает message_id.
+   * Если у группы есть тема «Obeti» — в неё; иначе в сам чат (обычная группа без тем
+   * или форум без такой темы — там сообщение попадёт в «General»).
+   */
   async publish(billId: string): Promise<number> {
     const api = this.requireApi();
     const view = await this.bills.getBillView(billId);
-    if (view.threadId === null) throw new ObetiTopicMissingError();
 
     const message = await api.sendPhoto(view.chatId, new InputFile(renderBillTable(view), 'tushlik.png'), {
-      message_thread_id: view.threadId,
+      ...(view.threadId === null ? {} : { message_thread_id: view.threadId }),
       caption: buildBillCaption(view),
       parse_mode: 'HTML',
       reply_markup: await this.keyboard(view),
