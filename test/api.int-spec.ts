@@ -650,6 +650,35 @@ describe('HTTP API Mini App (PostgreSQL + фейковый Bot API)', () => {
     expect((await call('GET', `/api/groups/${groupId}/bills`, auth(STRANGER))).statusCode).toBe(403);
 
     await call('POST', `/api/bills/${billId}/pay`, auth(BEK));
+    await historyDetailsAndStats(billId);
+  });
+
+  it('список чеков: только те, где человек участвовал; фильтры и страницы', async () => {
+    await createLunch();
+    // Обед, где Бека не было: в его списке этого чека нет, у Али — оба.
+    const aliId = (await call('GET', '/api/me', auth(ALI))).json().user.id;
+    await call('POST', `/api/groups/${groupId}/bills`, auth(ALI), {
+      payer: { userId: aliId },
+      serviceFeePercent: 0,
+      items: [{ name: 'Сомса', totalPrice: 15_000, shares: [{ participant: aliId }] }],
+    });
+    const list = async (who: typeof BEK, query = '') =>
+      (await call('GET', `/api/groups/${groupId}/bills${query}`, auth(who))).json();
+    expect((await list(BEK)).bills).toHaveLength(1);
+    expect((await list(ALI)).bills.map((b: { totalAmount: number }) => b.totalAmount)).toEqual([15_000, 113_850]);
+    // Фильтры: незакрытые, закрытые, «платил я»; страницы — limit и offset.
+    expect((await list(BEK, '?filter=open')).bills).toHaveLength(1);
+    expect((await list(BEK, '?filter=closed')).bills).toHaveLength(0);
+    expect((await list(BEK, '?filter=payer')).bills).toHaveLength(0);
+    expect((await list(ALI, '?filter=open')).bills.map((b: { totalAmount: number }) => b.totalAmount)).toEqual([113_850]);
+    expect((await list(ALI, '?filter=closed')).bills.map((b: { totalAmount: number }) => b.totalAmount)).toEqual([15_000]);
+    expect(await list(ALI, '?limit=1')).toMatchObject({ hasMore: true, bills: [{ totalAmount: 15_000 }] });
+    expect(await list(ALI, '?limit=1&offset=1')).toMatchObject({ hasMore: false, bills: [{ totalAmount: 113_850 }] });
+    expect((await call('GET', `/api/groups/${groupId}/bills?filter=xx`, auth(ALI))).statusCode).toBe(400);
+  });
+
+  /** Продолжение теста «история группы»: детали чека и статистика после оплаты Бека. */
+  async function historyDetailsAndStats(billId: string) {
     const details = await call('GET', `/api/bills/${billId}`, auth(ALI));
     expect(details.statusCode).toBe(200);
     expect(details.json()).toMatchObject({
@@ -698,7 +727,7 @@ describe('HTTP API Mini App (PostgreSQL + фейковый Bot API)', () => {
     expect(bekStats).toMatchObject({ period: 'month', spent: 52_900, timesPaid: 0 });
     expect(bekStats.buckets).toHaveLength(4);
     expect((await call('GET', `/api/groups/${groupId}/stats?period=day`, auth(ALI))).statusCode).toBe(400);
-  });
+  }
 
   it('деление по штукам: шашлык 1/3/2 из 6 — суммы и подписи «N dona»', async () => {
     await call('GET', '/api/me', auth(BEK, groupId));

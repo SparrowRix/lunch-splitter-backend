@@ -21,6 +21,8 @@ import { AdminNotifier } from '../admin';
 import { AuthUser, CurrentUser, TelegramAuthGuard } from '../auth';
 import {
   BillPaymentsService,
+  BILLS_FILTERS,
+  BillsFilter,
   BillsService,
   CARD_ORDER,
   DebtsService,
@@ -311,11 +313,21 @@ export class ApiController {
 
   /** «So‘nggi cheklar» группы — для главной. */
   @Get('groups/:groupId/bills')
-  async recentBills(@CurrentUser() auth: AuthUser, @Param('groupId') groupId: string, @Query('limit') limit?: string) {
+  async recentBills(
+    @CurrentUser() auth: AuthUser,
+    @Param('groupId') groupId: string,
+    @Query('limit') limit?: string,
+    @Query('offset') offset?: string,
+    @Query('filter') filter = 'all',
+  ) {
     const group = await this.access.assertMember(groupId, auth);
     const n = limit === undefined ? RECENT_BILLS_DEFAULT : Number(limit);
     if (!Number.isInteger(n) || n < 1) throw new BadRequestException('limit: butun son kerak');
-    return { bills: await this.history.recentBills(group.id, auth.userId, n) };
+    const skip = offset === undefined ? 0 : Number(offset);
+    if (!Number.isInteger(skip) || skip < 0) throw new BadRequestException('offset: butun son kerak');
+    if (!BILLS_FILTERS.includes(filter as BillsFilter)) throw new BadRequestException('filter: all, open, closed yoki payer');
+    // Только чеки, к которым человек имеет отношение: ел, платил или сам внёс.
+    return this.history.myBills(group.id, auth.userId, { limit: n, offset: skip, filter: filter as BillsFilter });
   }
 
   /** «Chek tafsiloti» — только участникам группы, где чек создан. */

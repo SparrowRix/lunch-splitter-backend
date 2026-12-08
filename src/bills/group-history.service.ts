@@ -1,5 +1,5 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { BillPaymentStatus } from '@prisma/client';
+import { BillPaymentStatus, Prisma } from '@prisma/client';
 import { DEFAULT_LANG, Lang, localizedError, texts } from '../i18n';
 import { PrismaService } from '../prisma';
 import { decryptCardNumber } from './card-vault';
@@ -8,6 +8,10 @@ import { billEditState } from './bills.service';
 
 export const RECENT_BILLS_DEFAULT = 20;
 export const RECENT_BILLS_MAX = 50;
+
+/** Фильтр списка чеков: все мои, незакрытые, закрытые, где платил я. */
+export type BillsFilter = 'all' | 'open' | 'closed' | 'payer';
+export const BILLS_FILTERS: readonly BillsFilter[] = ['all', 'open', 'closed', 'payer'];
 
 export type StatsPeriod = 'week' | 'month' | 'year';
 export const STATS_PERIODS: readonly StatsPeriod[] = ['week', 'month', 'year'];
@@ -104,14 +108,56 @@ const TOP = 5;
 export class GroupHistoryService {
   constructor(private readonly prisma: PrismaService) {}
 
+  /** «So‘nggi cheklar» главной: первая страница без фильтра. */
   async recentBills(groupId: string, userId: string, limit = RECENT_BILLS_DEFAULT): Promise<RecentBill[]> {
-    const bills = await this.prisma.bill.findMany({
-      where: { groupId },
+    return (await this.myBills(groupId, userId, { limit })).bills;
+  }
+
+  /**
+   * Чеки группы, к которым человек имеет отношение: ел, платил или сам внёс чек.
+   * Чужие обеды в списке не показываются. Фильтр: open — ещё не закрыт (кто-то не
+   * вернул или осталась разница), closed — закрыт, payer — платил я.
+   */
+  async myBills(
+    groupId: string,
+    userId: string,
+    options: { limit?: number; offset?: number; filter?: BillsFilter } = {},
+  ): Promise<{ bills: RecentBill[]; hasMore: boolean }> {
+    const limit = Math.min(Math.max(1, options.limit ?? RECENT_BILLS_DEFAULT), RECENT_BILLS_MAX);
+    const unsettled = { OR: [{ status: BillPaymentStatus.PENDING }, { adjustment: { not: null } }] };
+    const byFilter: Record<BillsFilter, Prisma.BillWhereInput> = {
+      all: {},
+      open: { payments: { some: unsettled } },
+      closed: { payments: { none: unsettled } },
+      payer: { payerId: userId },
+    };
+    const found = await this.prisma.bill.findMany({
+      where: {
+        groupId,
+        OR: [{ payments: { some: { userId } } }, { payerId: userId }, { createdByUserId: userId }],
+        AND: [byFilter[options.filter ?? 'all']],
+      },
       include: { payments: { select: { userId: true, amountDue: true, status: true } } },
       orderBy: { createdAt: 'desc' },
-      take: Math.min(Math.max(1, limit), RECENT_BILLS_MAX),
+      skip: Math.max(0, options.offset ?? 0),
+      // Одна строка сверх страницы — чтобы знать, есть ли ещё.
+      take: limit + 1,
     });
-    return bills.map((bill) => {
+    return { bills: found.slice(0, limit).map((bill) => this.toRecentBill(bill, userId)), hasMore: found.length > limit };
+  }
+
+  private toRecentBill(
+    bill: {
+      id: string;
+      createdAt: Date;
+      totalAmount: number;
+      payerName: string;
+      payerId: string;
+      payments: { userId: string; amountDue: number; status: BillPaymentStatus }[];
+    },
+    userId: string,
+  ): RecentBill {
+    {
       const debtors = bill.payments.filter((p) => p.userId !== bill.payerId);
       const mine = bill.payments.find((p) => p.userId === userId) ?? null;
       return {
@@ -125,7 +171,7 @@ export class GroupHistoryService {
         myAmount: mine?.amountDue ?? null,
         myStatus: mine?.status ?? null,
       };
-    });
+    }
   }
 
   /** groupId чека — чтобы проверить, что спрашивает участник группы. */
