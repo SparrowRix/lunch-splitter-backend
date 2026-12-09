@@ -1,8 +1,9 @@
-import { Body, Controller, Delete, Get, HttpCode, NotFoundException, Param, ParseUUIDPipe, Post, Put, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Logger, NotFoundException, Param, ParseUUIDPipe, Post, Put, UseGuards } from '@nestjs/common';
 import { z } from 'zod';
 import { AuthUser, CurrentUser, TelegramAuthGuard } from '../auth';
 import { CardsService, SavedCard } from '../bills';
 import { localizedError } from '../i18n';
+import { BillPublisherService } from '../telegram';
 import { ZodPipe } from './schemas';
 
 const addCardSchema = z.object({
@@ -17,7 +18,12 @@ type AddCardBody = z.infer<typeof addCardSchema>;
 @Controller('api/cards')
 @UseGuards(TelegramAuthGuard)
 export class CardsController {
-  constructor(private readonly cards: CardsService) {}
+  private readonly logger = new Logger(CardsController.name);
+
+  constructor(
+    private readonly cards: CardsService,
+    private readonly publisher: BillPublisherService,
+  ) {}
 
   @Get()
   async list(@CurrentUser() auth: AuthUser): Promise<{ cards: SavedCard[] }> {
@@ -47,7 +53,21 @@ export class CardsController {
     @CurrentUser() auth: AuthUser,
     @Param('cardId', ParseUUIDPipe) cardId: string,
   ): Promise<{ cards: SavedCard[] }> {
-    if (!(await this.cards.remove(auth.userId, cardId))) throw new NotFoundException(localizedError('CARD_NOT_FOUND'));
+    const removed = await this.cards.remove(auth.userId, cardId);
+    if (!removed) throw new NotFoundException(localizedError('CARD_NOT_FOUND'));
+    // В незакрытых чеках номер теперь замаскирован — обновляем таблицу и подпись в группе
+    // (в фоне: ответ Mini App не ждёт Telegram).
+    void this.refreshBills(removed.openBillIds);
     return { cards: await this.cards.list(auth.userId) };
+  }
+
+  private async refreshBills(billIds: string[]): Promise<void> {
+    for (const billId of billIds) {
+      try {
+        await this.publisher.republish(billId);
+      } catch (error) {
+        this.logger.warn(`Чек ${billId} после удаления карты не обновлён в группе: ${String(error)}`);
+      }
+    }
   }
 }

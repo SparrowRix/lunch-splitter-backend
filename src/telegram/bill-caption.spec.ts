@@ -177,6 +177,27 @@ describe('кнопки копирования и «Mening summam»', () => {
     expect(message.text).toContain('💳 Ali &lt;boss&gt;: 8600 1234 5678 9012');
     expect(message.amountButton).toEqual({ text: '📋 34 650 so‘m', copy: '34650' });
     expect(message.cardButton).toEqual({ text: '💳 8600 1234 5678 9012', copy: '8600123456789012' });
+    expect(message.text).toContain('kartani pastdagi tugmalar bilan nusxalang');
+  });
+
+  it('чек без карты: в личном сообщении нет кнопки карты и подсказка другая', () => {
+    const me = participant('Ummu', { amountDue: 34_650 });
+    const bill = { ...view([participant('Ali', { isPayer: true, status: 'PAID' }), me]), payerCardNumber: null };
+    const message = buildMyAmountMessage(bill, me);
+    expect(message.cardButton).toBeNull();
+    expect(message.text).toContain('💳 Ali &lt;boss&gt;\n');
+    expect(message.text).toContain('Karta raqami yo‘q');
+    expect(message.text).not.toContain('nusxalang');
+  });
+
+  it('замаскированная карта: видны последние 4 цифры, кнопки копирования нет', () => {
+    const me = participant('Ummu', { amountDue: 34_650 });
+    const bill = { ...view([participant('Ali', { isPayer: true, status: 'PAID' }), me]), payerCardNumber: '************9012' };
+    expect(cardCopyButton('************9012')).toBeNull();
+    const message = buildMyAmountMessage(bill, me);
+    expect(message.text).toContain('💳 Ali &lt;boss&gt;: •••• 9012');
+    expect(message.text).toContain('Karta raqami yo‘q');
+    expect(buildBillCaption(bill)).toContain('•••• 9012');
   });
 
   it('callback_data и параметр /start укладываются в лимиты и читаются обратно', () => {

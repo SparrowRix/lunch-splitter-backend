@@ -38,13 +38,14 @@ export const createBillSchema = billCalculationSchema.extend({
     z.object({ fullName: name }),
     z.object({ guestKey: z.string().min(1).max(40) }),
   ]),
+  // Карта не обязательна: null — чек без карты, поля нет — сохранённая карта плательщика.
   payerCard: z
     .object({
       number: z.string().max(30),
       holder: z.string().trim().max(100).optional(),
       bank: z.string().trim().max(60).optional(),
     })
-    .optional(),
+    .nullish(),
   saveCardAsDefault: z.boolean().optional(),
   guests: z.array(z.object({ key: z.string().min(1).max(40), fullName: name })).max(30).optional(),
 });

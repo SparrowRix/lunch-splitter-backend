@@ -1,9 +1,9 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { BillPaymentStatus, Prisma } from '@prisma/client';
 import { localizedError } from '../i18n';
 import { PrismaService } from '../prisma';
 import { cardNumberHash, decryptCardNumber, encryptCardNumber } from './card-vault';
-import { normalizeCardNumber } from './domain/card-number';
+import { maskCardNumber, normalizeCardNumber } from './domain/card-number';
 import { SplitValidationError } from './domain/split-validation.error';
 
 /** Порядок карт везде: основная, затем последние использованные. */
@@ -112,19 +112,44 @@ export class CardsService {
   }
 
   /**
-   * Удаляет карту из списка (в старых чеках номер остаётся — он там скопирован).
-   * Если удалена основная, основной становится последняя использованная.
+   * Удаляет карту из списка. В чеках, где человек платил этой картой, номер был
+   * скопирован — там он маскируется: остаются последние 4 цифры (`maskCardNumber`),
+   * полный номер из базы пропадает совсем. Если удалена основная, основной становится
+   * последняя использованная.
+   *
+   * null — такой карты у человека нет. Иначе — незакрытые чеки с этой картой, уже
+   * отправленные в группу: их таблицу и подпись нужно обновить.
    */
-  async remove(userId: string, cardId: string): Promise<boolean> {
+  async remove(userId: string, cardId: string): Promise<{ openBillIds: string[] } | null> {
     return this.prisma.$transaction(async (tx) => {
       const card = await tx.userCard.findFirst({ where: { id: cardId, userId } });
-      if (!card) return false;
+      if (!card) return null;
       await tx.userCard.delete({ where: { id: cardId } });
       if (card.isPrimary) {
         const next = await tx.userCard.findFirst({ where: { userId }, orderBy: { lastUsedAt: 'desc' } });
         if (next) await tx.userCard.update({ where: { id: next.id }, data: { isPrimary: true } });
       }
-      return true;
+
+      // В bills нет хеша номера — сравниваем расшифрованные номера чеков этого плательщика.
+      const number = decryptCardNumber(card.number);
+      const masked = encryptCardNumber(maskCardNumber(number));
+      const bills = await tx.bill.findMany({
+        where: { payerId: userId, payerCardNumber: { not: null } },
+        select: {
+          id: true,
+          payerCardNumber: true,
+          summaryMessageId: true,
+          payments: { select: { status: true, adjustment: true } },
+        },
+      });
+      const openBillIds: string[] = [];
+      for (const bill of bills) {
+        if (decryptCardNumber(bill.payerCardNumber) !== number) continue;
+        await tx.bill.update({ where: { id: bill.id }, data: { payerCardNumber: masked } });
+        const open = bill.payments.some((p) => p.status === BillPaymentStatus.PENDING || p.adjustment !== null);
+        if (open && bill.summaryMessageId !== null) openBillIds.push(bill.id);
+      }
+      return { openBillIds };
     });
   }
 }

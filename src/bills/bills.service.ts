@@ -2,7 +2,7 @@ import { BadRequestException, ForbiddenException, Injectable, NotFoundException 
 import { BillPaymentStatus, Prisma } from '@prisma/client';
 import { localizedError } from '../i18n';
 import { PrismaService } from '../prisma';
-import { decryptCardNumber, encryptCardNumber } from './card-vault';
+import { cardNumberHash, decryptCardNumber, encryptCardNumber } from './card-vault';
 import { CARD_ORDER, rememberUsedCard } from './cards.service';
 import { normalizeCardNumber, splitBill, SplitResult, SplitValidationError } from './domain';
 import { CardInput, CreateBillInput } from './dto';
@@ -14,7 +14,10 @@ interface BillPeople {
   userIdByParticipant: Record<string, string>;
   payerId: string;
   payerName: string;
-  card: { number: string; holder?: string; bank?: string };
+  /** null — чек без карты: должники договариваются с плательщиком сами. */
+  card: { number: string; holder?: string; bank?: string } | null;
+  /** Правка: в запросе та же карта, что уже записана в чеке, — её поля не трогаем. */
+  keepCard?: boolean;
   now: Date;
 }
 
@@ -121,7 +124,7 @@ export class BillsService {
       if ('userId' in input.payer) existingUserIds.push(input.payer.userId);
       await this.assertGroupMembers(tx, group.id, existingUserIds);
 
-      const people = await this.resolvePeople(tx, group.id, input, split, existingUserIds);
+      const people = await this.resolvePeople(tx, group.id, input, split, existingUserIds, input.createdByUserId);
       const bill = await tx.bill.create({
         data: {
           groupId: group.id,
@@ -161,7 +164,10 @@ export class BillsService {
       ];
       if ('userId' in full.payer) existingUserIds.push(full.payer.userId);
       await this.assertGroupMembers(tx, bill.groupId, existingUserIds);
-      const people = await this.resolvePeople(tx, bill.groupId, full, split, existingUserIds);
+      const people = await this.resolvePeople(tx, bill.groupId, full, split, existingUserIds, actorUserId, {
+        payerId: bill.payerId,
+        card: decryptCardNumber(bill.payerCardNumber),
+      });
 
       if (state.anyonePaid && people.payerId !== bill.payerId) {
         throw new BadRequestException(localizedError('BILL_PAYER_LOCKED'));
@@ -224,13 +230,23 @@ export class BillsService {
     return bill;
   }
 
-  /** Создаёт гостей чека, находит плательщика и его карту (и запоминает её). */
+  /**
+   * Создаёт гостей чека, находит плательщика и его карту (и запоминает её).
+   *
+   * Новую карту можно ввести только себе или человеку без Telegram (гость, «Boshqa
+   * odam…»): участнику группы подставили бы чужой номер под его именем. Для другого
+   * участника годится только карта из его сохранённых (иначе 403 `CARD_NOT_YOURS`).
+   * `current` — что записано в чеке сейчас (при правке): ту же карту можно оставить,
+   * даже если владелец её уже удалил и в чеке она замаскирована.
+   */
   private async resolvePeople(
     tx: Tx,
     groupId: string,
     input: CreateBillInput,
     split: SplitResult,
     existingUserIds: string[],
+    actorUserId?: string,
+    current?: { payerId: string; card: string | null },
   ): Promise<BillPeople> {
     const userIdByParticipant: Record<string, string> = {};
     for (const key of existingUserIds) userIdByParticipant[key] = key;
@@ -252,13 +268,33 @@ export class BillsService {
       // Без карты в запросе — основная карта плательщика (или последняя использованная).
       include: { cards: { orderBy: CARD_ORDER, take: 1 } },
     });
-    const card = this.resolveCard(input.payerCard, payer.cards[0]);
     const now = new Date();
-    if (input.saveCardAsDefault !== false) {
-      // Карта попадает в список карт плательщика (или поднимается в нём наверх).
-      await rememberUsedCard(tx, payerId, card, input.payerCard !== undefined, now);
+    const base = { userIdByParticipant, payerId, payerName: payer.fullName, now };
+
+    const sameAsNow =
+      input.payerCard != null &&
+      current?.payerId === payerId &&
+      current.card !== null &&
+      input.payerCard.number.replace(/[\s-]/g, '') === current.card;
+    if (sameAsNow) return { ...base, card: null, keepCard: true };
+
+    let card = this.resolveCard(input.payerCard, payer.cards[0]);
+    let updateDetails = input.payerCard != null;
+    const mayEnterCard = payer.telegramId === null || actorUserId === undefined || payerId === actorUserId;
+    if (card && input.payerCard && !mayEnterCard) {
+      const saved = await tx.userCard.findUnique({
+        where: { userId_numberHash: { userId: payerId, numberHash: cardNumberHash(card.number) } },
+      });
+      if (!saved) throw new ForbiddenException(localizedError('CARD_NOT_YOURS'));
+      // Держатель и банк — как у владельца, а не из запроса.
+      card = { number: card.number, holder: saved.holder ?? undefined, bank: saved.bank ?? undefined };
+      updateDetails = false;
     }
-    return { userIdByParticipant, payerId, payerName: payer.fullName, card, now };
+    if (card && input.saveCardAsDefault !== false) {
+      // Карта попадает в список карт плательщика (или поднимается в нём наверх).
+      await rememberUsedCard(tx, payerId, card, updateDetails, now);
+    }
+    return { ...base, card };
   }
 
   /** Поля чека, которые задаются и при создании, и при правке. */
@@ -266,9 +302,13 @@ export class BillsService {
     return {
       payerId: people.payerId,
       payerName: people.payerName,
-      payerCardNumber: encryptCardNumber(people.card.number),
-      payerCardHolder: people.card.holder ?? null,
-      payerCardBank: people.card.bank ?? null,
+      ...(people.keepCard
+        ? {}
+        : {
+            payerCardNumber: people.card ? encryptCardNumber(people.card.number) : null,
+            payerCardHolder: people.card?.holder ?? null,
+            payerCardBank: people.card?.bank ?? null,
+          }),
       subtotal: split.subtotal,
       serviceFeePercent: new Prisma.Decimal(input.serviceFeePercent),
       serviceFeeAmount: split.serviceFeeAmount,
@@ -405,10 +445,15 @@ export class BillsService {
     return user.id;
   }
 
+  /**
+   * Карта чека: из запроса; null в запросе — без карты; поля нет — сохранённая карта
+   * плательщика, а если её нет — тоже без карты (карта не обязательна).
+   */
   private resolveCard(
-    input: CardInput | undefined,
+    input: CardInput | null | undefined,
     lastCard: { number: string; holder: string | null; bank: string | null } | undefined,
-  ): { number: string; holder?: string; bank?: string } {
+  ): { number: string; holder?: string; bank?: string } | null {
+    if (input === null) return null;
     if (input) {
       try {
         return {
@@ -421,9 +466,7 @@ export class BillsService {
         throw error;
       }
     }
-    if (!lastCard) {
-      throw new BadRequestException('Укажите номер карты плательщика');
-    }
+    if (!lastCard) return null;
     return {
       number: decryptCardNumber(lastCard.number),
       holder: lastCard.holder ?? undefined,

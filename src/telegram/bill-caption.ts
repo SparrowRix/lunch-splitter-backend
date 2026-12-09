@@ -1,4 +1,4 @@
-import { formatCardNumber } from '../bills/domain';
+import { formatCardNumber, isMaskedCardNumber } from '../bills/domain';
 import { BillView, dishLabels } from '../bills/bill-view.service';
 import { ConfirmPaymentResult } from '../bills/bill-payments.service';
 import { formatDate, formatMoney } from '../bills/render/format';
@@ -132,7 +132,9 @@ export interface CopyButton {
 
 /** Кнопка копирования карты плательщика (copy_text): видно с пробелами, копируются цифры. */
 export function cardCopyButton(cardNumber: string | null): CopyButton | null {
-  return cardNumber ? { text: `💳 ${formatCardNumber(cardNumber)}`, copy: cardNumber } : null;
+  // Замаскированный номер (карту удалили) копировать незачем: по нему не перевести.
+  if (!cardNumber || isMaskedCardNumber(cardNumber)) return null;
+  return { text: `💳 ${formatCardNumber(cardNumber)}`, copy: cardNumber };
 }
 
 /**
@@ -182,7 +184,7 @@ export function buildMyAmountMessage(
   lines.push(
     `💳 ${escapeHtml(view.payerName)}${view.payerCardNumber ? `: ${formatCardNumber(view.payerCardNumber)}` : ''}`,
     '',
-    t.bot.copyHint,
+    cardCopyButton(view.payerCardNumber) ? t.bot.copyHint : t.bot.copyHintNoCard,
   );
   return {
     text: lines.join('\n'),

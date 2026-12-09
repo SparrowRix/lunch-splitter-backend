@@ -229,15 +229,30 @@ describe('BillsService (PostgreSQL)', () => {
     expect(await prisma.user.count({ where: { fullName: 'Гость' } })).toBe(0);
   });
 
-  it('требует карту, если у плательщика нет сохранённой', async () => {
+  it('карта не обязательна: чек без карты создаётся, сохранённая карта не подставляется при null', async () => {
     const { group, ali } = await seedGroup();
-    await expect(
-      bills.createBill({
-        groupId: group.id,
-        payer: { userId: ali.id },
-        serviceFeePercent: 15,
-        items: [{ name: 'Хаш', totalPrice: 45_000, shares: [{ participant: ali.id }] }],
-      }),
-    ).rejects.toThrow('Укажите номер карты плательщика');
+    const base = {
+      groupId: group.id,
+      payer: { userId: ali.id },
+      serviceFeePercent: 15,
+      items: [{ name: 'Хаш', totalPrice: 45_000, shares: [{ participant: ali.id }] }],
+    };
+
+    // Карты нет ни в запросе, ни у плательщика — чек без карты, в список карт ничего не попало.
+    const first = await bills.createBill(base);
+    const stored = await prisma.bill.findUniqueOrThrow({ where: { id: first.billId } });
+    expect(stored).toMatchObject({ payerCardNumber: null, payerCardHolder: null, payerCardBank: null });
+    expect(await prisma.userCard.count({ where: { userId: ali.id } })).toBe(0);
+
+    // С картой — она сохраняется у плательщика и подставляется, когда поля в запросе нет.
+    await bills.createBill({ ...base, payerCard: { number: '8600123456789012' } });
+    const fromSaved = await bills.createBill(base);
+    expect(
+      decryptCardNumber((await prisma.bill.findUniqueOrThrow({ where: { id: fromSaved.billId } })).payerCardNumber),
+    ).toBe('8600123456789012');
+
+    // null — явно «без карты», даже если у плательщика есть сохранённая.
+    const explicit = await bills.createBill({ ...base, payerCard: null });
+    expect((await prisma.bill.findUniqueOrThrow({ where: { id: explicit.billId } })).payerCardNumber).toBeNull();
   });
 });

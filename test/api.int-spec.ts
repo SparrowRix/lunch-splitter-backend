@@ -2,6 +2,7 @@ import { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { Test } from '@nestjs/testing';
 import { AppModule } from '../src/app.module';
 import { signInitData } from '../src/auth';
+import { decryptCardNumber } from '../src/bills';
 import { createHttpAdapter } from '../src/http-adapter';
 import { PrismaService } from '../src/prisma';
 import { ANTHROPIC_CLIENT, ReceiptImageStore } from '../src/receipts';
@@ -593,7 +594,9 @@ describe('HTTP API Mini App (PostgreSQL + фейковый Bot API)', () => {
     expect(media.caption).toMatch(/\(farq −2\s300\)/);
 
     // Пока кто-то оплатил: плательщика не сменить, чек не удалить.
-    expect((await call('PUT', `/api/bills/${billId}`, auth(ALI), { ...edited, payer: { userId: bek } })).statusCode).toBe(400);
+    expect(
+      (await call('PUT', `/api/bills/${billId}`, auth(ALI), { ...edited, payer: { userId: bek }, payerCard: null })).statusCode,
+    ).toBe(400);
     expect((await call('DELETE', `/api/bills/${billId}`, auth(ALI))).statusCode).toBe(400);
 
     // Повторная правка с той же суммой второе сообщение не шлёт; новая сумма — считает от оплаченного.
@@ -826,5 +829,77 @@ describe('HTTP API Mini App (PostgreSQL + фейковый Bot API)', () => {
     response = await call('POST', '/api/cards', auth(ALI), { number: '1234' });
     expect(response.statusCode).toBe(400);
     expect(response.json().message).toBe('Karta raqami 16 ta raqamdan iborat bo‘lishi kerak');
+  });
+
+  it('карту другого участника ввести нельзя: только его сохранённая, своя, гостя или «Boshqa odam»', async () => {
+    await call('GET', '/api/me', auth(BEK, groupId));
+    const members = (await call('GET', `/api/groups/${groupId}/members`, auth(ALI))).json().members;
+    const ali = members.find((m: { fullName: string }) => m.fullName === 'Ali Valiyev').userId;
+    const bek = members.find((m: { fullName: string }) => m.fullName === 'Bek').userId;
+    const bill = (payer: object, payerCard: object | null) =>
+      call('POST', `/api/groups/${groupId}/bills`, auth(ALI), {
+        payer,
+        payerCard,
+        serviceFeePercent: 0,
+        items: [{ name: 'Хаш', totalPrice: 45_000, shares: [{ participant: ali }] }],
+      });
+    const cardOf = async (response: { json(): { billId: string } }) => {
+      const stored = await prisma.bill.findUniqueOrThrow({ where: { id: response.json().billId } });
+      return [decryptCardNumber(stored.payerCardNumber), stored.payerCardHolder, stored.payerCardBank];
+    };
+
+    // Али вписывает Беку номер, которого у Бека нет, — отказ; у Бека карта не появилась.
+    const foreign = await bill({ userId: bek }, { number: '9860 1111 2222 3333' });
+    expect(foreign.statusCode).toBe(403);
+    expect(foreign.json().message).toBe('Boshqa ishtirokchining kartasini faqat uning o‘zi qo‘sha oladi');
+    expect(await prisma.bill.count()).toBe(0);
+    expect(await prisma.userCard.count({ where: { userId: bek } })).toBe(0);
+
+    // Без карты — можно.
+    expect(await cardOf(await bill({ userId: bek }, null))).toEqual([null, null, null]);
+
+    // Бек сам сохранил карту — Али может её выбрать; держатель и банк берутся у Бека, а не из запроса.
+    await call('POST', '/api/cards', auth(BEK), { number: '9860111122223333', holder: 'BEK', bank: 'Humo' });
+    const saved = await bill({ userId: bek }, { number: '9860 1111 2222 3333', holder: 'ALI', bank: 'Чужой банк' });
+    expect(saved.statusCode).toBe(201);
+    expect(await cardOf(saved)).toEqual(['9860111122223333', 'BEK', 'Humo']);
+    expect(await prisma.userCard.findFirst({ where: { userId: bek } })).toMatchObject({ holder: 'BEK', bank: 'Humo' });
+
+    // Себе и человеку не из Telegram («Boshqa odam») — как раньше.
+    expect((await cardOf(await bill({ userId: ali }, { number: '8600123456789012' })))[0]).toBe('8600123456789012');
+    expect((await cardOf(await bill({ fullName: 'Официант' }, { number: '5614681234567890' })))[0]).toBe('5614681234567890');
+  });
+
+  it('удалил карту — в его чеках от номера остаются последние 4 цифры', async () => {
+    const { response, ali } = await createLunch();
+    const billId = response.json().billId;
+    const card = (await call('GET', '/api/cards', auth(ALI))).json().cards[0];
+    expect(card.number).toBe('8600123456789012');
+    api.editMessageMedia.mockClear();
+
+    expect((await call('DELETE', `/api/cards/${card.id}`, auth(ALI))).statusCode).toBe(200);
+    const stored = await prisma.bill.findUniqueOrThrow({ where: { id: billId } });
+    expect(stored.payerCardNumber).toMatch(/^enc:v1:/);
+    expect(decryptCardNumber(stored.payerCardNumber)).toBe('************9012');
+    expect((await call('GET', `/api/bills/${billId}`, auth(BEK))).json().payerCardNumber).toBe('************9012');
+
+    // Чек ещё не закрыт — таблица и подпись в группе заменены, кнопки копирования карты нет.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const [, , media, options] = api.editMessageMedia.mock.calls[0];
+    expect(media.caption).toContain('•••• 9012');
+    expect(media.caption).not.toContain('8600');
+    expect(JSON.stringify(options.reply_markup)).not.toContain('8600');
+
+    // Правка чека оставляет ту же (замаскированную) карту и не требует полного номера.
+    const edited = await call('PUT', `/api/bills/${billId}`, auth(ALI), {
+      payer: { userId: ali },
+      payerCard: { number: '************9012' },
+      serviceFeePercent: 15,
+      items: [{ name: 'Хаш', totalPrice: 50_000, shares: [{ participant: ali }] }],
+    });
+    expect(edited.statusCode).toBe(200);
+    const after = await prisma.bill.findUniqueOrThrow({ where: { id: billId } });
+    expect([decryptCardNumber(after.payerCardNumber), after.payerCardBank]).toEqual(['************9012', 'Kapitalbank']);
+    expect(await prisma.userCard.count({ where: { userId: ali } })).toBe(0);
   });
 });

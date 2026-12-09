@@ -12,6 +12,7 @@ export const ERROR_CODES = [
   'CARD_NUMBER_INVALID',
   'CARD_LIMIT',
   'CARD_NOT_FOUND',
+  'CARD_NOT_YOURS',
   'GROUP_NOT_FOUND',
   'NOT_GROUP_MEMBER',
   'BILL_NOT_FOUND',
@@ -61,6 +62,8 @@ export interface Texts {
     billTitle: string;
     yourShare: string;
     copyHint: string;
+    /** То же для чека без карты: копировать можно только сумму. */
+    copyHintNoCard: string;
     receiptTitle: string;
     receiptTo: string;
     receiptFor: (date: string) => string;
@@ -167,6 +170,7 @@ const uz: Texts = {
     billTitle: 'Tushlik hisobi',
     yourShare: 'Sizning ulushingiz',
     copyHint: 'Summa va kartani pastdagi tugmalar bilan nusxalang. Pulni o‘tkazgach, «To‘ladim» tugmasini bosing.',
+    copyHintNoCard: 'Karta raqami yo‘q — qanday to‘lashni to‘lovchidan so‘rang. Pulni bergach, «To‘ladim» tugmasini bosing.',
     receiptTitle: 'To‘lovingiz tasdiqlandi',
     receiptTo: 'Kimga',
     receiptFor: (date) => `Nima uchun: tushlik ${date}`,
@@ -247,6 +251,7 @@ const uz: Texts = {
     CARD_NUMBER_INVALID: () => 'Karta raqami 16 ta raqamdan iborat bo‘lishi kerak',
     CARD_LIMIT: ({ max }) => `Ko‘pi bilan ${max} ta karta saqlash mumkin`,
     CARD_NOT_FOUND: () => 'Karta topilmadi',
+    CARD_NOT_YOURS: () => 'Boshqa ishtirokchining kartasini faqat uning o‘zi qo‘sha oladi',
     GROUP_NOT_FOUND: () => 'Guruh topilmadi',
     NOT_GROUP_MEMBER: () => 'Siz bu guruh a’zosi emassiz',
     BILL_NOT_FOUND: () => 'Chek topilmadi',
@@ -297,6 +302,7 @@ const ru: Texts = {
     billTitle: 'Счёт за обед',
     yourShare: 'Ваша доля',
     copyHint: 'Скопируйте сумму и карту кнопками ниже. После перевода нажмите «Оплатил».',
+    copyHintNoCard: 'Номера карты нет — спросите у плательщика, как вернуть деньги. После этого нажмите «Оплатил».',
     receiptTitle: 'Ваша оплата подтверждена',
     receiptTo: 'Кому',
     receiptFor: (date) => `За что: обед ${date}`,
@@ -377,6 +383,7 @@ const ru: Texts = {
     CARD_NUMBER_INVALID: () => 'Номер карты должен состоять из 16 цифр',
     CARD_LIMIT: ({ max }) => `Можно сохранить не больше ${max} карт`,
     CARD_NOT_FOUND: () => 'Карта не найдена',
+    CARD_NOT_YOURS: () => 'Карту другого участника может добавить только он сам',
     GROUP_NOT_FOUND: () => 'Группа не найдена',
     NOT_GROUP_MEMBER: () => 'Вы не участник этой группы',
     BILL_NOT_FOUND: () => 'Чек не найден',
@@ -427,6 +434,7 @@ const en: Texts = {
     billTitle: 'Lunch bill',
     yourShare: 'Your share',
     copyHint: 'Copy the amount and the card with the buttons below. After the transfer, tap “I paid”.',
+    copyHintNoCard: 'No card number — ask the payer how to pay them back. Once done, tap “I paid”.',
     receiptTitle: 'Your payment is confirmed',
     receiptTo: 'To',
     receiptFor: (date) => `For: lunch on ${date}`,
@@ -507,6 +515,7 @@ const en: Texts = {
     CARD_NUMBER_INVALID: () => 'The card number must be 16 digits',
     CARD_LIMIT: ({ max }) => `You can save up to ${max} cards`,
     CARD_NOT_FOUND: () => 'Card not found',
+    CARD_NOT_YOURS: () => 'Only the member themselves can add their card',
     GROUP_NOT_FOUND: () => 'Group not found',
     NOT_GROUP_MEMBER: () => 'You are not a member of this group',
     BILL_NOT_FOUND: () => 'Bill not found',

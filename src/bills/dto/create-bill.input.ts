@@ -39,8 +39,11 @@ export interface CreateBillInput {
   /** Ключ идемпотентности (uuid) от клиента: повтор запроса вернёт уже созданный чек. */
   clientRequestId?: string;
   payer: PayerInput;
-  /** Карта плательщика. Если не передана — берётся сохранённая у плательщика. */
-  payerCard?: CardInput;
+  /**
+   * Карта плательщика — не обязательна. null — чек без карты; не передана — берётся
+   * сохранённая у плательщика, а если её нет, чек тоже остаётся без карты.
+   */
+  payerCard?: CardInput | null;
   /** Сохранить карту как карту плательщика по умолчанию (по умолчанию true). */
   saveCardAsDefault?: boolean;
   serviceFeePercent: number;
