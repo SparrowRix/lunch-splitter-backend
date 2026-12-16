@@ -8,11 +8,12 @@ import { ReceiptsModule } from '../receipts';
 import { TelegramModule } from '../telegram';
 import { ApiController } from './api.controller';
 import { CardsController } from './cards.controller';
+import { FeedbackController } from './feedback.controller';
 import { ReceiptsController } from './receipts.controller';
 
 @Module({
   imports: [BillsModule, GroupsModule, TelegramModule, ReceiptsModule],
-  controllers: [ApiController, CardsController, ReceiptsController],
+  controllers: [ApiController, CardsController, ReceiptsController, FeedbackController],
   // Фильтр переводит ошибки с кодом (localizedError) на язык пользователя.
   providers: [TelegramAuthGuard, { provide: APP_FILTER, useClass: LocalizedExceptionFilter }],
 })

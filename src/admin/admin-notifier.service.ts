@@ -68,6 +68,26 @@ export class AdminNotifier implements OnApplicationBootstrap, OnApplicationShutd
     }
   }
 
+  /**
+   * Отзыв из Mini App («Fikr bildirish») — обычным текстом, без «⚠️». replyUrl —
+   * кнопка «написать автору» (профиль или чат с ним). Ушло ли сообщение.
+   */
+  async sendFeedback(text: string, reply?: { label: string; url: string }): Promise<boolean> {
+    if (!this.api || this.chatId === null) return false;
+    try {
+      await this.api.sendMessage(this.chatId, text.slice(0, MAX_TEXT), {
+        link_preview_options: { is_disabled: true },
+        ...(reply ? { reply_markup: { inline_keyboard: [[{ text: reply.label, url: reply.url }]] } } : {}),
+      });
+      return true;
+    } catch (error) {
+      this.logger.warn(`Отзыв владельцу не отправлен: ${String(error)}`);
+      // Кнопка с tg://user?id= не принимается, если человек скрыл профиль, — шлём без неё.
+      if (!reply) return false;
+      return this.sendFeedback(text);
+    }
+  }
+
   onApplicationBootstrap(): void {
     if (!this.enabled) return;
     if (existsSync(this.marker)) {

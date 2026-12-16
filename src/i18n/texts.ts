@@ -40,6 +40,8 @@ export const ERROR_CODES = [
   'RECEIPT_IMAGE_GONE',
   'REPORT_START_BOT',
   'TOPIC_UNKNOWN',
+  'FEEDBACK_UNAVAILABLE',
+  'FEEDBACK_RATE_LIMIT',
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 export type ErrorParams = Record<string, string | number>;
@@ -270,6 +272,8 @@ const uz: Texts = {
     SETTLE_AMOUNT_CHANGED: () => 'Qarzlar o‘zgardi — summani qayta tekshiring',
     RECOGNITION_OFF: () => 'Chekni o‘qish sozlanmagan',
     RECOGNITION_RATE_LIMIT: () => 'Bir soatda juda ko‘p urinish — keyinroq qayta urinib ko‘ring',
+    FEEDBACK_UNAVAILABLE: () => 'Fikrni hozir yuborib bo‘lmadi — birozdan keyin urinib ko‘ring',
+    FEEDBACK_RATE_LIMIT: () => 'Bir soatda 5 tadan ortiq fikr yuborib bo‘lmaydi — keyinroq yozing',
     IMAGE_TOO_LARGE: () => 'Rasm juda katta (5 MB dan ortiq)',
     RECEIPT_UNREADABLE_IMAGE: () => 'Rasmni o‘qib bo‘lmadi — boshqa rasm yuboring',
     RECEIPT_MISCONFIGURED: () => 'Chekni o‘qish xizmati noto‘g‘ri sozlangan',
@@ -404,6 +408,8 @@ const ru: Texts = {
     SETTLE_AMOUNT_CHANGED: () => 'Долги изменились — проверьте сумму ещё раз',
     RECOGNITION_OFF: () => 'Распознавание чеков не настроено',
     RECOGNITION_RATE_LIMIT: () => 'Слишком много попыток за час — попробуйте позже',
+    FEEDBACK_UNAVAILABLE: () => 'Не удалось отправить отзыв — попробуйте чуть позже',
+    FEEDBACK_RATE_LIMIT: () => 'Не больше 5 отзывов в час — напишите позже',
     IMAGE_TOO_LARGE: () => 'Фото слишком большое (больше 5 МБ)',
     RECEIPT_UNREADABLE_IMAGE: () => 'Не удалось прочитать фото — отправьте другое',
     RECEIPT_MISCONFIGURED: () => 'Сервис распознавания чеков настроен неверно',
@@ -538,6 +544,8 @@ const en: Texts = {
     SETTLE_AMOUNT_CHANGED: () => 'The debts have changed — check the amount again',
     RECOGNITION_OFF: () => 'Receipt scanning is not set up',
     RECOGNITION_RATE_LIMIT: () => 'Too many attempts in an hour — try again later',
+    FEEDBACK_UNAVAILABLE: () => 'Could not send your feedback — try again a bit later',
+    FEEDBACK_RATE_LIMIT: () => 'No more than 5 messages an hour — write again later',
     IMAGE_TOO_LARGE: () => 'The photo is too large (over 5 MB)',
     RECEIPT_UNREADABLE_IMAGE: () => 'Could not read the photo — send another one',
     RECEIPT_MISCONFIGURED: () => 'The receipt scanning service is misconfigured',
