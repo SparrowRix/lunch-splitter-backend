@@ -17,6 +17,12 @@ export interface GuestInput {
   /** Временный ключ гостя в рамках запроса; по нему гостя указывают в позициях. */
   key: string;
   fullName: string;
+  /**
+   * Username гостя в Telegram («@ali» или «ali»). Когда человек с таким username
+   * появится (откроет Mini App, нажмёт кнопку, напишет в группе), чеки гостя
+   * перейдут к нему — см. GroupsService.upsertUser.
+   */
+  username?: string;
 }
 
 export interface BillItemShareInput {

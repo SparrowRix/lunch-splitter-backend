@@ -47,7 +47,11 @@ export const createBillSchema = billCalculationSchema.extend({
     })
     .nullish(),
   saveCardAsDefault: z.boolean().optional(),
-  guests: z.array(z.object({ key: z.string().min(1).max(40), fullName: name })).max(30).optional(),
+  // username гостя (с @ или без) — по нему гость сам станет участником, когда появится.
+  guests: z
+    .array(z.object({ key: z.string().min(1).max(40), fullName: name, username: z.string().trim().max(60).optional() }))
+    .max(30)
+    .optional(),
 });
 
 export const setPaymentStatusSchema = z.object({ status: z.enum(['PENDING', 'PAID']) });

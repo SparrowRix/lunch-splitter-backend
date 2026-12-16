@@ -1,5 +1,5 @@
-import { Injectable } from '@nestjs/common';
-import { Group, User } from '@prisma/client';
+import { Injectable, Logger } from '@nestjs/common';
+import { Group, Prisma, User } from '@prisma/client';
 import { Lang, resolveLang } from '../i18n';
 import { PrismaService } from '../prisma';
 
@@ -28,6 +28,8 @@ export interface TelegramUser {
  */
 @Injectable()
 export class GroupsService {
+  private readonly logger = new Logger(GroupsService.name);
+
   constructor(private readonly prisma: PrismaService) {}
 
   async upsertGroup(chat: TelegramChat): Promise<Group> {
@@ -49,11 +51,33 @@ export class GroupsService {
   /** Пользователь Telegram в БД (создаёт или обновляет имя/username). */
   async upsertUser(user: Omit<TelegramUser, 'is_bot'>): Promise<User> {
     const fullName = displayName(user);
-    return this.prisma.user.upsert({
+    const saved = await this.prisma.user.upsert({
       where: { telegramId: BigInt(user.id) },
       create: { telegramId: BigInt(user.id), fullName, username: user.username ?? null },
       update: { fullName, username: user.username ?? null },
     });
+    if (saved.username) await this.claimGuests(saved.id, saved.username);
+    return saved;
+  }
+
+  /**
+   * Гостя добавили в чек с @username, а теперь появился сам человек: чеки, доли и
+   * долги гостя переходят к нему, запись гостя удаляется. Не вышло — гость остаётся
+   * гостем: вход в приложение из-за этого ломаться не должен.
+   */
+  private async claimGuests(userId: string, username: string): Promise<void> {
+    const guests = await this.prisma.user.findMany({
+      where: { telegramId: null, username: { equals: username, mode: 'insensitive' } },
+      select: { id: true },
+    });
+    for (const guest of guests) {
+      try {
+        const merged = await this.prisma.$transaction((tx) => mergeGuest(tx, guest.id, userId));
+        this.logger.log(merged ? `Гость @${username} стал участником` : `Гость @${username} не привязан: оба есть в одном чеке`);
+      } catch (error) {
+        this.logger.warn(`Не удалось привязать гостя @${username}: ${String(error)}`);
+      }
+    }
   }
 
   /**
@@ -175,6 +199,45 @@ export class GroupsService {
 export function displayName(user: Pick<TelegramUser, 'first_name' | 'last_name' | 'username'>): string {
   const name = [user.first_name, user.last_name].filter(Boolean).join(' ').trim();
   return name || (user.username ? `@${user.username}` : 'Без имени');
+}
+
+/**
+ * Username гостя из формы: «@Ali_V», «ali_v», «t.me/ali_v» → «ali_v». null — пусто;
+ * undefined — не похоже на username Telegram (4–32 латинские буквы, цифры, «_»).
+ */
+export function normalizeUsername(raw: string | undefined): string | null | undefined {
+  const value = (raw ?? '').trim().replace(/^(https?:\/\/)?t\.me\//i, '').replace(/^@/, '').toLowerCase();
+  if (!value) return null;
+  return /^[a-z0-9_]{4,32}$/.test(value) ? value : undefined;
+}
+
+/**
+ * Переносит всё, что записано на гостя, на настоящего участника и удаляет гостя.
+ * false — оба уже есть в одном чеке (перенос задвоил бы человека): гость остаётся.
+ * Карты гостя не переносятся: их вводил не владелец — свою он добавит сам.
+ */
+async function mergeGuest(tx: Prisma.TransactionClient, guestId: string, userId: string): Promise<boolean> {
+  const involves = (id: string): Prisma.BillWhereInput => ({
+    OR: [{ payerId: id }, { payments: { some: { userId: id } } }, { items: { some: { shares: { some: { userId: id } } } } }],
+  });
+  const shared = await tx.bill.count({ where: { AND: [involves(guestId), involves(userId)] } });
+  if (shared > 0) return false;
+
+  await tx.billPayment.updateMany({ where: { userId: guestId }, data: { userId } });
+  await tx.billItemShare.updateMany({ where: { userId: guestId }, data: { userId } });
+  await tx.bill.updateMany({ where: { payerId: guestId }, data: { payerId: userId } });
+  // Группы гостя: человек остаётся в их списке; настоящим участником группы его
+  // отметит бот или проверка при входе в Mini App.
+  const memberships = await tx.groupMember.findMany({ where: { userId: guestId }, select: { groupId: true } });
+  for (const { groupId } of memberships) {
+    await tx.groupMember.upsert({
+      where: { groupId_userId: { groupId, userId } },
+      create: { groupId, userId, isGroupMember: false },
+      update: {},
+    });
+  }
+  await tx.user.delete({ where: { id: guestId } });
+  return true;
 }
 
 /** «Obeti», « obeti », «OBETI» — одна и та же тема. */

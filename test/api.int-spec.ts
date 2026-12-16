@@ -300,6 +300,50 @@ describe('HTTP API Mini App (PostgreSQL + фейковый Bot API)', () => {
     expect(await prisma.user.count({ where: { fullName: 'Kassir' } })).toBe(1);
   });
 
+  it('гость с @username: человек появился — чеки гостя переходят к нему, второй записи нет', async () => {
+    const TIMUR = { id: 8_000_000_003, first_name: 'Timur', last_name: 'T', username: 'Timur_T' };
+    const me = (await call('GET', '/api/me', auth(ALI, groupId))).json();
+    const lunch = (guests: object[], shares: object[]) =>
+      call('POST', `/api/groups/${groupId}/bills`, auth(ALI), {
+        payer: { userId: me.user.id },
+        payerCard: null,
+        serviceFeePercent: 0,
+        guests,
+        items: [{ name: 'Плов', totalPrice: 40_000, shares: [{ participant: me.user.id }, ...shares] }],
+      });
+
+    const wrong = await lunch([{ key: 'g1', fullName: 'Timur', username: '@ти' }], [{ participant: 'g1' }]);
+    expect(wrong.statusCode).toBe(400);
+
+    const first = await lunch([{ key: 'g1', fullName: 'Timur', username: ' @timur_t ' }], [{ participant: 'g1' }]);
+    expect(first.statusCode).toBe(201);
+    // Тот же username в следующем чеке — тот же гость, а не новый.
+    expect((await lunch([{ key: 'g1', fullName: 'Тимур', username: 't.me/Timur_T' }], [{ participant: 'g1' }])).statusCode).toBe(201);
+    const guest = await prisma.user.findFirstOrThrow({ where: { telegramId: null } });
+    expect(guest).toMatchObject({ fullName: 'Timur', username: 'timur_t' });
+    expect(await prisma.billPayment.count({ where: { userId: guest.id, status: 'PENDING' } })).toBe(2);
+
+    // Тимур открыл приложение (в группе его бот не видит — чеки всё равно его).
+    await call('GET', '/api/me', auth(TIMUR));
+    expect(await prisma.user.count({ where: { telegramId: null } })).toBe(0);
+    const timur = await prisma.user.findUniqueOrThrow({ where: { telegramId: BigInt(TIMUR.id) } });
+    expect(await prisma.billPayment.count({ where: { userId: timur.id, status: 'PENDING' } })).toBe(2);
+    expect(await prisma.billItemShare.count({ where: { userId: timur.id } })).toBe(2);
+
+    const members = (await call('GET', `/api/groups/${groupId}/members`, auth(ALI))).json();
+    expect(members.members.map((m: { fullName: string; isGuest: boolean }) => [m.fullName, m.isGuest])).toEqual([
+      ['Ali Valiyev', false],
+      ['Timur T', false],
+    ]);
+
+    // Теперь @username сразу указывает на него самого; дважды в один чек — нельзя.
+    expect((await lunch([{ key: 'g1', fullName: 'Timur', username: 'timur_t' }], [{ participant: 'g1' }])).statusCode).toBe(201);
+    expect(await prisma.user.count()).toBe(2);
+    expect(await prisma.billPayment.count({ where: { userId: timur.id } })).toBe(3);
+    const twice = await lunch([{ key: 'g1', fullName: 'Timur', username: 'timur_t' }], [{ participant: timur.id }, { participant: 'g1' }]);
+    expect(twice.statusCode).toBe(400);
+  });
+
   it('повтор с тем же clientRequestId не создаёт второй чек и не шлёт его в группу повторно', async () => {
     const me = (await call('GET', '/api/me', auth(ALI, groupId))).json();
     const payload = {

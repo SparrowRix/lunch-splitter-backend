@@ -1,5 +1,6 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { BillPaymentStatus, Prisma } from '@prisma/client';
+import { normalizeUsername } from '../groups/groups.service';
 import { localizedError } from '../i18n';
 import { PrismaService } from '../prisma';
 import { cardNumberHash, decryptCardNumber, encryptCardNumber } from './card-vault';
@@ -254,8 +255,11 @@ export class BillsService {
     for (const guest of input.guests ?? []) {
       const used = guest.key === payerGuestKey || split.participants.some((p) => p.participantKey === guest.key);
       if (!used) continue;
-      userIdByParticipant[guest.key] = await this.createGuest(tx, groupId, guest.fullName);
+      userIdByParticipant[guest.key] = await this.createGuest(tx, groupId, guest.fullName, normalizeUsername(guest.username));
     }
+    // Гость с @username может оказаться человеком, который уже выбран в этом чеке.
+    const inBill = split.participants.map((p) => userIdByParticipant[p.participantKey]);
+    if (new Set(inBill).size !== inBill.length) throw new BadRequestException(localizedError('PERSON_TWICE_IN_BILL'));
 
     const payerId =
       'userId' in input.payer
@@ -410,6 +414,9 @@ export class BillsService {
     for (const guest of input.guests ?? []) {
       if (keys.has(guest.key)) throw new BadRequestException(`Гость с ключом «${guest.key}» указан дважды`);
       if (!guest.fullName.trim()) throw new BadRequestException('У гостя должно быть имя');
+      if (normalizeUsername(guest.username) === undefined) {
+        throw new BadRequestException(localizedError('GUEST_USERNAME_INVALID'));
+      }
       keys.add(guest.key);
     }
     if ('fullName' in input.payer && !input.payer.fullName.trim()) {
@@ -435,10 +442,32 @@ export class BillsService {
     }
   }
 
-  private async createGuest(tx: Tx, groupId: string, fullName: string): Promise<string> {
+  /**
+   * Гость чека. С username сначала ищем уже известного человека: настоящего участника
+   * Telegram (тогда чек сразу записывается на него) или гостя с тем же username —
+   * чтобы один человек не превращался в несколько записей.
+   */
+  private async createGuest(tx: Tx, groupId: string, fullName: string, username?: string | null): Promise<string> {
+    if (username) {
+      const known = await tx.user.findMany({
+        where: { username: { equals: username, mode: 'insensitive' } },
+        orderBy: { createdAt: 'asc' },
+        select: { id: true, telegramId: true },
+      });
+      const existing = known.find((user) => user.telegramId !== null) ?? known[0];
+      if (existing) {
+        await tx.groupMember.upsert({
+          where: { groupId_userId: { groupId, userId: existing.id } },
+          create: { groupId, userId: existing.id, isGroupMember: false },
+          update: {},
+        });
+        return existing.id;
+      }
+    }
     const user = await tx.user.create({
       data: {
         fullName: fullName.trim(),
+        username: username ?? null,
         memberships: { create: { groupId, isGroupMember: false } },
       },
     });

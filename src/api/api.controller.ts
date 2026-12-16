@@ -211,7 +211,9 @@ export class ApiController {
         userId: m.userId,
         fullName: m.user.fullName,
         username: m.user.username,
-        isGuest: !m.isGroupMember,
+        // Гость — человек без Telegram. Кого добавили по @username и он уже известен
+        // боту, — не гость, даже если в группе его бот ещё не видел.
+        isGuest: m.user.telegramId === null,
         isMe: m.userId === auth.userId,
         lunchCount: lunchCount.get(m.userId) ?? 0,
         ...cardsOf(m.user.cards),

@@ -190,6 +190,12 @@ export class TelegramUpdateHandler {
 
   /** Кнопки «To‘ladim» и «Mening summam». Возвращает ответ на нажатие; null — кнопка не наша. */
   async onCallbackQuery(query: CallbackQuery): Promise<CallbackAnswer | null> {
+    // Нажавший кнопку под чеком — участник группы; здесь же гость с его @username
+    // становится им самим, и «To‘ladim» сразу находит его долю.
+    const chat = query.message ? asGroupChat(query.message.chat) : null;
+    if (chat) await this.rememberMember(chat, query.from);
+    else if (!query.from.is_bot) await this.groups.upsertUser(query.from);
+
     const adjustmentBillId = parseAdjustmentCallbackData(query.data);
     if (adjustmentBillId) return this.onAdjustmentButton(adjustmentBillId, query);
 
