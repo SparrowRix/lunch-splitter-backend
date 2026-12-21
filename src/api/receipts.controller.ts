@@ -16,7 +16,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { z } from 'zod';
-import { AdminNotifier } from '../admin';
+import { AdminNotifier, EventLog } from '../admin';
 import { AuthUser, CurrentUser, TelegramAuthGuard } from '../auth';
 import { GroupAccessService } from '../groups';
 import { localizedError } from '../i18n';
@@ -51,6 +51,7 @@ export class ReceiptsController {
     private readonly limiter: RecognitionRateLimiter,
     private readonly images: ReceiptImageStore,
     private readonly notifier: AdminNotifier,
+    private readonly events: EventLog,
   ) {}
 
   /**
@@ -68,14 +69,20 @@ export class ReceiptsController {
     await this.access.assertMember(groupId, auth);
     if (!this.recognition.enabled) throw new ServiceUnavailableException(localizedError('RECOGNITION_OFF'));
     if (!this.limiter.tryAcquire(auth.userId)) {
+      void this.events.record('INFO', 'recognition', 'limit', { outcome: 'limit' });
       throw new HttpException(localizedError('RECOGNITION_RATE_LIMIT'), HttpStatus.TOO_MANY_REQUESTS);
     }
 
     const image = Buffer.from(body.image, 'base64');
     if (image.length > MAX_IMAGE_BYTES) throw new UnprocessableEntityException(localizedError('IMAGE_TOO_LARGE'));
 
+    // Итог и время распознавания — для «Admin panel» (ok / error / unavailable).
+    const started = Date.now();
+    const outcome = (result: 'ok' | 'error' | 'unavailable', items?: number) =>
+      void this.events.record('INFO', 'recognition', result, { outcome: result, ms: Date.now() - started, ...(items === undefined ? {} : { items }) });
     try {
       const recognized = await this.recognition.recognize(image, body.mediaType, auth.language);
+      outcome('ok', recognized.items.length);
       // Снимок сохраняется, чтобы показать его в деталях чека; не вышло — чек читается и без него.
       const imageId = await this.images.save(auth.userId, image, body.mediaType).catch((error: unknown) => {
         this.logger.warn(`Фото чека не сохранено: ${String(error)}`);
@@ -83,6 +90,7 @@ export class ReceiptsController {
       });
       return { ...recognized, imageId };
     } catch (error) {
+      outcome(error instanceof ReceiptRecognitionError && error.reason === 'unavailable' ? 'unavailable' : 'error');
       if (error instanceof ReceiptRecognitionError) {
         const errorBody = error.code ? localizedError(error.code) : error.message;
         if (error.reason === 'unavailable') {

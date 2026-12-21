@@ -232,7 +232,14 @@ TypeScript, Jest, pnpm и **без Prisma CLI** (он с зависимостя�
 одно и то же событие — не чаще раза в 6 часов. Туда же — отзывы из Mini App
 («Fikr bildirish», `POST /api/feedback`, `FeedbackController`): вид, автор, группа, версия и
 текст, кнопка «…ga yozish» (t.me/username или tg://user?id=); не больше 5 в час от
-человека, в базе не хранятся; без адресата — 503 `FEEDBACK_UNAVAILABLE`. Миграции применяются при
+человека; хранятся в `feedback` (30 дней) для «Admin panel»; без адресата — 503 `FEEDBACK_UNAVAILABLE`.
+**Admin panel** (`/api/admin/status|overview|events`, `AdminController` + `OwnerGuard`,
+`AdminMonitorService`) — только владельцу (`AdminNotifier.isOwner`: telegram id = ADMIN_CHAT_ID,
+иначе BACKUP_CHAT_ID; `/api/me` отдаёт `isAdmin`). Журнал `app_events` (`EventLog`, 30 дней):
+WARN/ERROR всех логов через `RecordingLogger` (подключён в `main.ts`; в тестах нет), запуски,
+итоги распознавания (`source = recognition`, meta `{outcome, ms}`); токен бота и номера карт
+вырезаются (`redact`). Память и диск — хоста (`os`, `statfs`), копии базы — `BACKUP_DIR`
+(в проде `./backups` смонтирована только для чтения), сертификат — TLS к `DOMAIN`. Миграции применяются при
 старте контейнера. Пошагово — `deploy/DEPLOY.md`. Образ на Debian slim (glibc для
 `@napi-rs/canvas`), с `openssl` для движка миграций Prisma.
 

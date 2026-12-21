@@ -17,8 +17,10 @@ function create(options: { enabled?: boolean; username?: string | null; group?: 
       }),
     },
     group: { findFirst: jest.fn().mockResolvedValue(options.group === null ? null : { title: options.group ?? 'Ofis' }) },
+    feedback: { create: jest.fn().mockResolvedValue({}) },
   } as unknown as PrismaService;
-  return { controller: new FeedbackController(prisma, notifier), sendFeedback, prisma };
+  const saved = (prisma as unknown as { feedback: { create: jest.Mock } }).feedback.create;
+  return { controller: new FeedbackController(prisma, notifier), sendFeedback, prisma, saved };
 }
 
 const status = async (promise: Promise<unknown>) => {
@@ -72,9 +74,17 @@ describe('FeedbackController', () => {
     expect(await status(controller.send({ ...AUTH, userId: 'u2' }, { kind: 'other', text: 'Привет' }))).toBe(200);
   });
 
-  it('адресат не настроен или Telegram не принял — 503, попытка не засчитывается', async () => {
-    expect(await status(create({ enabled: false }).controller.send(AUTH, { kind: 'bug', text: 'Текст' }))).toBe(503);
+  it('адресат не настроен — 503 и ничего не сохраняется', async () => {
+    const off = create({ enabled: false });
+    expect(await status(off.controller.send(AUTH, { kind: 'bug', text: 'Текст' }))).toBe(503);
+    expect(off.saved).not.toHaveBeenCalled();
+  });
+
+  it('отзыв сохраняется для «Admin panel», даже если личное сообщение не дошло', async () => {
     const failing = create({ ok: false });
-    for (let i = 0; i < 6; i++) expect(await status(failing.controller.send(AUTH, { kind: 'bug', text: 'Текст' }))).toBe(503);
+    expect(await status(failing.controller.send(AUTH, { kind: 'bug', text: 'Не открывается' }))).toBe(200);
+    expect(failing.saved).toHaveBeenCalledWith({
+      data: { userId: 'u1', kind: 'bug', text: 'Не открывается', groupTitle: null },
+    });
   });
 });

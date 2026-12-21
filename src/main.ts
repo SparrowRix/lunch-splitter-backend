@@ -5,12 +5,17 @@ import fastifyStatic from '@fastify/static';
 import { Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { NestFastifyApplication } from '@nestjs/platform-fastify';
+import { EventLog, RecordingLogger } from './admin';
 import { AppModule } from './app.module';
 import { createHttpAdapter } from './http-adapter';
 
 async function bootstrap(): Promise<void> {
-  const app = await NestFactory.create<NestFastifyApplication>(AppModule, createHttpAdapter());
+  const app = await NestFactory.create<NestFastifyApplication>(AppModule, createHttpAdapter(), { bufferLogs: true });
+  // Предупреждения и ошибки — ещё и в журнал «Admin panel».
+  const events = app.get(EventLog);
+  app.useLogger(new RecordingLogger(events));
   app.enableShutdownHooks();
+  void events.record('INFO', 'app', 'Ilova ishga tushdi');
   enableCors(app);
   await serveMiniApp(app);
   await app.listen(Number(process.env.PORT ?? 3000), '0.0.0.0');

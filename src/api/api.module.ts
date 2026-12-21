@@ -6,6 +6,8 @@ import { GroupsModule } from '../groups';
 import { LocalizedExceptionFilter } from '../i18n';
 import { ReceiptsModule } from '../receipts';
 import { TelegramModule } from '../telegram';
+import { AdminController, OwnerGuard } from './admin.controller';
+import { AdminMonitorService } from './admin-monitor.service';
 import { ApiController } from './api.controller';
 import { CardsController } from './cards.controller';
 import { FeedbackController } from './feedback.controller';
@@ -13,8 +15,13 @@ import { ReceiptsController } from './receipts.controller';
 
 @Module({
   imports: [BillsModule, GroupsModule, TelegramModule, ReceiptsModule],
-  controllers: [ApiController, CardsController, ReceiptsController, FeedbackController],
+  controllers: [ApiController, CardsController, ReceiptsController, FeedbackController, AdminController],
   // Фильтр переводит ошибки с кодом (localizedError) на язык пользователя.
-  providers: [TelegramAuthGuard, { provide: APP_FILTER, useClass: LocalizedExceptionFilter }],
+  providers: [
+    TelegramAuthGuard,
+    OwnerGuard,
+    AdminMonitorService,
+    { provide: APP_FILTER, useClass: LocalizedExceptionFilter },
+  ],
 })
 export class ApiModule {}

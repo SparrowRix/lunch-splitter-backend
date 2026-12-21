@@ -51,6 +51,14 @@ export class AdminNotifier implements OnApplicationBootstrap, OnApplicationShutd
   }
 
   /**
+   * Владелец сервиса — тот, кому бот пишет в личку (ADMIN_CHAT_ID, иначе
+   * BACKUP_CHAT_ID): только ему открыта «Admin panel». В личке id чата = id человека.
+   */
+  isOwner(telegramId: number): boolean {
+    return this.chatId !== null && this.chatId === telegramId;
+  }
+
+  /**
    * key — вид события («crash», «error:/api/debts»): повтор с тем же ключом раньше,
    * чем через everyMs, не отправляется. Возвращает, ушло ли сообщение.
    */

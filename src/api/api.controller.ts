@@ -115,6 +115,8 @@ export class ApiController {
       startGroupId,
       // Без ключа Anthropic Mini App прячет кнопку «Chekni skanerlash».
       features: { receiptRecognition: this.recognition.enabled },
+      // Владельцу на главной видна строка «Admin panel» (сам доступ проверяет OwnerGuard).
+      isAdmin: this.notifier.isOwner(auth.telegramId),
     };
   }
 

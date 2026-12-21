@@ -67,8 +67,45 @@ model User {
   paidBills   Bill[]          @relation("BillPayer")
   shares      BillItemShare[]
   payments    BillPayment[]
+  feedback    Feedback[]
 
   @@map("users")
+}
+
+// Журнал для «Admin panel»: предупреждения и ошибки из логов приложения, запуски
+// и результаты распознавания чеков (source = "recognition"). Хранится 30 дней.
+model AppEvent {
+  id        BigInt   @id @default(autoincrement())
+  // INFO | WARN | ERROR
+  level     String   @db.VarChar(5)
+  // Откуда: контекст логгера («GeminiReceiptReader»), «app», «recognition».
+  source    String   @db.VarChar(60)
+  message   String   @db.VarChar(500)
+  meta      Json?
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([createdAt])
+  @@index([source, createdAt])
+  @@map("app_events")
+}
+
+// Отзыв из Mini App («Fikr bildirish»). Кроме личного сообщения владельцу, хранится
+// для «Admin panel»; readAt — владелец его уже видел. Хранится 30 дней.
+model Feedback {
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     String    @map("user_id") @db.Uuid
+  // bug | idea | other
+  kind       String    @db.VarChar(10)
+  text       String    @db.VarChar(1000)
+  // Название группы на момент отзыва (группу могут переименовать или удалить).
+  groupTitle String?   @map("group_title") @db.VarChar(255)
+  readAt     DateTime? @map("read_at") @db.Timestamptz(3)
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([createdAt])
+  @@map("feedback")
 }
 
 // Карты человека для приёма переводов (их может быть несколько). Сохраняются при

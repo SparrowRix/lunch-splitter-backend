@@ -38,9 +38,14 @@ services:
       WEBAPP_DIST: /app/webapp
       CORS_ORIGINS: ''
       RECEIPT_IMAGES_DIR: /app/data/receipts
+      # «Admin panel» показывает дату и размер последней копии базы (файлы не читает).
+      BACKUP_DIR: /app/backups
     volumes:
       # Фото чеков (хранятся RECEIPT_IMAGE_DAYS дней); в копии базы не входят.
       - receipts:/app/data/receipts
+      # Только список копий: папка 750 root:1000 — node видит имена и размеры,
+      # а сами файлы (600 root) прочитать не может.
+      - ./backups:/app/backups:ro
     depends_on:
       postgres:
         condition: service_healthy

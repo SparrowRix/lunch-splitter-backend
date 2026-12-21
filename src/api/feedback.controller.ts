@@ -33,8 +33,8 @@ type FeedbackBody = z.infer<typeof feedbackSchema>;
 
 /**
  * «Fikr bildirish»: отзыв из Mini App уходит владельцу в личку от бота (тот же
- * адресат, что у AdminNotifier: ADMIN_CHAT_ID, иначе BACKUP_CHAT_ID). В базе отзывы
- * не хранятся.
+ * адресат, что у AdminNotifier: ADMIN_CHAT_ID, иначе BACKUP_CHAT_ID) и сохраняется
+ * в базе для «Admin panel» (30 дней).
  */
 @Controller('api')
 @UseGuards(TelegramAuthGuard)
@@ -78,12 +78,15 @@ export class FeedbackController {
       '',
       body.text,
     ];
+    // Сохраняем для «Admin panel»: даже если личное сообщение не дойдёт, владелец увидит отзыв там.
+    await this.prisma.feedback.create({
+      data: { userId: auth.userId, kind: body.kind, text: body.text, groupTitle: group?.title ?? null },
+    });
     const firstName = user.fullName.split(/\s+/)[0] || user.fullName;
-    const ok = await this.notifier.sendFeedback(lines.join('\n'), {
+    await this.notifier.sendFeedback(lines.join('\n'), {
       label: `${firstName}ga yozish`,
       url: user.username ? `https://t.me/${user.username}` : `tg://user?id=${auth.telegramId}`,
     });
-    if (!ok) throw new ServiceUnavailableException(localizedError('FEEDBACK_UNAVAILABLE'));
 
     recent.push(now);
     this.sent.set(auth.userId, recent);

@@ -201,7 +201,9 @@ docker compose -f docker-compose.prod.yml start app
   (`X11Forwarding no`, `MaxAuthTries 3`); после правки — `sshd -t && systemctl reload ssh`.
 - Файрвол ufw: открыты только 22, 80, 443 (tcp и udp для HTTP/3); fail2ban — jail `sshd`.
 - Обновления безопасности ставит `unattended-upgrades`; остальные — вручную, с перезагрузкой.
-- Копии базы — `deploy/backups/`, папка 700, файлы 600 (`umask 077` в скриптах).
+- Копии базы — `deploy/backups/`, файлы 600 (`umask 077` в скриптах). Папка `750 root:1000`:
+  контейнер app (пользователь node, uid 1000) видит только имена, даты и размеры копий —
+  для «Admin panel», — а сами файлы прочитать не может.
 - Заголовки безопасности (HSTS, nosniff, `frame-ancestors` для Telegram Web) — в `Caddyfile`.
 
 ## Обновление после новых коммитов
