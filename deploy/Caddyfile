@@ -16,3 +16,20 @@
 
 	reverse_proxy app:3000
 }
+
+# Vocab bot (alohida loyiha: /opt/vocab-bot) — Mini App. Konteyner shu tarmoqqa
+# "vocab-bot" nomi bilan ulanadi (vocab-bot/docker-compose.yml).
+vocab.tradenet.uz {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "geolocation=(), microphone=(), payment=()"
+		Content-Security-Policy "frame-ancestors 'self' https://web.telegram.org https://*.telegram.org"
+		-Server
+	}
+
+	reverse_proxy vocab-bot:8080
+}
