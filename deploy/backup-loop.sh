@@ -6,6 +6,8 @@
 # сервер пропадёт, копия останется в Telegram.
 # Подключение к базе — из переменных PGHOST / PGUSER / PGPASSWORD / PGDATABASE.
 set -u
+# Копия базы — только для владельца (в ней имена и долги): файлы 600.
+umask 077
 
 HOUR="${BACKUP_HOUR_UTC:-22}"
 KEEP="${BACKUP_KEEP_DAYS:-14}"

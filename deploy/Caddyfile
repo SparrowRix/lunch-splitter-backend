@@ -2,5 +2,17 @@
 # Для этого DOMAIN должен указывать на IP сервера, а порты 80 и 443 — быть открыты.
 {$DOMAIN} {
 	encode zstd gzip
+
+	# Заголовки безопасности. X-Frame-Options не ставим: Telegram Web показывает
+	# Mini App во фрейме — какие сайты могут это делать, задаёт frame-ancestors.
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "geolocation=(), microphone=(), payment=()"
+		Content-Security-Policy "frame-ancestors 'self' https://web.telegram.org https://*.telegram.org"
+		-Server
+	}
+
 	reverse_proxy app:3000
 }

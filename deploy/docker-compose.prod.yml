@@ -21,6 +21,9 @@ services:
       interval: 5s
       timeout: 5s
       retries: 20
+    logging:
+      driver: json-file
+      options: { max-size: 10m, max-file: '3' }
 
   app:
     build:
@@ -89,6 +92,9 @@ services:
       - caddy-config:/config
     depends_on:
       - app
+    logging:
+      driver: json-file
+      options: { max-size: 10m, max-file: '3' }
 
 volumes:
   pg-data:

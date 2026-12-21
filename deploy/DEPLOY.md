@@ -194,6 +194,16 @@ docker compose -f docker-compose.prod.yml exec -T postgres \
 docker compose -f docker-compose.prod.yml start app
 ```
 
+## Безопасность сервера
+
+- SSH только по ключу; root — без пароля (`PermitRootLogin prohibit-password`),
+  `PasswordAuthentication no`. Ужесточение — в `/etc/ssh/sshd_config.d/00-hardening.conf`
+  (`X11Forwarding no`, `MaxAuthTries 3`); после правки — `sshd -t && systemctl reload ssh`.
+- Файрвол ufw: открыты только 22, 80, 443 (tcp и udp для HTTP/3); fail2ban — jail `sshd`.
+- Обновления безопасности ставит `unattended-upgrades`; остальные — вручную, с перезагрузкой.
+- Копии базы — `deploy/backups/`, папка 700, файлы 600 (`umask 077` в скриптах).
+- Заголовки безопасности (HSTS, nosniff, `frame-ancestors` для Telegram Web) — в `Caddyfile`.
+
 ## Обновление после новых коммитов
 
 ```bash
