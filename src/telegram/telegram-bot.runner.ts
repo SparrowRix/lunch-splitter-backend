@@ -1,6 +1,7 @@
 import { Inject, Injectable, Logger, OnApplicationBootstrap, OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Bot, InlineKeyboard } from 'grammy';
+import { syncMenuButton } from './menu-button';
 import { TelegramUpdateHandler } from './telegram-update.handler';
 import { TELEGRAM_BOT } from './telegram.constants';
 
@@ -54,6 +55,12 @@ export class TelegramBotRunner implements OnApplicationBootstrap, OnModuleDestro
     bot.catch((error) => this.logger.error(`Ошибка обработки апдейта: ${String(error.error)}`, error.stack));
 
     if (this.config.get<string>('BOT_POLLING') === 'false') return;
+    const domain = this.config.get<string>('DOMAIN');
+    if (domain) {
+      void syncMenuButton(bot.api, domain)
+        .then((changed) => changed && this.logger.log(`Кнопка меню бота → https://${domain}/`))
+        .catch((error) => this.logger.warn(`Не удалось обновить кнопку меню: ${String(error)}`));
+    }
     void bot
       .start({
         allowed_updates: ['message', 'callback_query', 'my_chat_member', 'chat_member'],
