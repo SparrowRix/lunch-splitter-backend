@@ -14,6 +14,7 @@ export const billCalculationSchema = z.object({
         name: z.string().trim().min(1).max(120),
         quantity: z.number().positive().max(1000).optional(),
         totalPrice: z.number().int().min(0).max(1_000_000_000),
+        shared: z.boolean().optional(),
         shares: z
           .array(
             z.object({

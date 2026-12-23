@@ -36,6 +36,8 @@ export interface BillItemInput {
   quantity?: number;
   /** Цена строки целиком, в сумах. */
   totalPrice: number;
+  /** «Umumiy» в Mini App: на всех поровну; в «Sevimli taomlar» не попадает. */
+  shared?: boolean;
   shares: BillItemShareInput[];
 }
 

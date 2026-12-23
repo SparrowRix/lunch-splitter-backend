@@ -198,6 +198,8 @@ model BillItem {
   name       String  @db.VarChar(255)
   quantity   Decimal @default(1) @db.Decimal(10, 3)
   totalPrice Int     @map("total_price")
+  // «Umumiy»: делится поровну на всех обедавших (чай, хлеб) — не считается в «Sevimli taomlar».
+  shared     Boolean @default(false)
 
   bill   Bill            @relation(fields: [billId], references: [id], onDelete: Cascade)
   shares BillItemShare[]

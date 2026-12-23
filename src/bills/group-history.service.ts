@@ -62,6 +62,8 @@ export interface BillDetails {
     name: string;
     quantity: number;
     totalPrice: number;
+    /** «Umumiy» — при правке Mini App снова ставит отметку. */
+    shared: boolean;
     eaters: string[];
     shares: { userId: string; ratio: number }[];
   }[];
@@ -238,6 +240,7 @@ export class GroupHistoryService {
         name: item.name,
         quantity: item.quantity.toNumber(),
         totalPrice: item.totalPrice,
+        shared: item.shared,
         eaters: item.shares.map((s) => s.user.fullName),
         shares: item.shares.map((s) => ({ userId: s.userId, ratio: s.shareRatio })),
       })),
@@ -278,7 +281,8 @@ export class GroupHistoryService {
         select: { payerId: true, totalAmount: true, payer: { select: { fullName: true } } },
       }),
       this.prisma.billItemShare.findMany({
-        where: { userId, billItem: { bill: { groupId, createdAt } } },
+        // «Umumiy» (чай, хлеб на всех) — не выбор человека, в любимые блюда не идёт.
+        where: { userId, billItem: { shared: false, bill: { groupId, createdAt } } },
         select: { billItem: { select: { name: true } } },
       }),
     ]);

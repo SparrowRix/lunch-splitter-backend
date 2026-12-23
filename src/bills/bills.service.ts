@@ -343,6 +343,7 @@ export class BillsService {
           name: item.name.trim(),
           quantity: new Prisma.Decimal(item.quantity ?? 1),
           totalPrice: item.totalPrice,
+          shared: item.shared ?? false,
           shares: { create: sharesForItem },
         },
       });

@@ -221,7 +221,8 @@ describe('HTTP API Mini App (PostgreSQL + фейковый Bot API)', () => {
       items: [
         { name: 'Хаш', totalPrice: 45_000, shares: [{ participant: ali }] },
         { name: 'Лагман', totalPrice: 42_000, shares: [{ participant: bek }] },
-        { name: 'Чай', totalPrice: 12_000, shares: [{ participant: ali }, { participant: bek }, { participant: 'g1' }] },
+        // «Umumiy» — на всех поровну; в «Sevimli taomlar» не попадает.
+        { name: 'Чай', totalPrice: 12_000, shared: true, shares: [{ participant: ali }, { participant: bek }, { participant: 'g1' }] },
       ],
     });
     return { response, ali, bek };
@@ -760,9 +761,9 @@ describe('HTTP API Mini App (PostgreSQL + фейковый Bot API)', () => {
       serviceFeeAmount: 14_850,
       totalAmount: 113_850,
       items: [
-        { name: 'Хаш', quantity: 1, totalPrice: 45_000, eaters: ['Ali Valiyev'] },
-        { name: 'Лагман', quantity: 1, totalPrice: 42_000, eaters: ['Bek'] },
-        { name: 'Чай', quantity: 1, totalPrice: 12_000, eaters: ['Ali Valiyev', 'Bek', 'Timur'] },
+        { name: 'Хаш', quantity: 1, totalPrice: 45_000, shared: false, eaters: ['Ali Valiyev'] },
+        { name: 'Лагман', quantity: 1, totalPrice: 42_000, shared: false, eaters: ['Bek'] },
+        { name: 'Чай', quantity: 1, totalPrice: 12_000, shared: true, eaters: ['Ali Valiyev', 'Bek', 'Timur'] },
       ],
     });
     // Плательщик первым, дальше — кто ещё не вернул.
@@ -786,10 +787,8 @@ describe('HTTP API Mini App (PostgreSQL + фейковый Bot API)', () => {
       lunches: 1,
       averageLunch: 56_350,
       timesPaid: 1,
-      topDishes: [
-        { name: 'Хаш', count: 1 },
-        { name: 'Чай', count: 1 },
-      ],
+      // Чай — «Umumiy», в любимые блюда не считается.
+      topDishes: [{ name: 'Хаш', count: 1 }],
       topPayers: [{ name: 'Ali Valiyev', isMe: true, times: 1, amount: 113_850 }],
     });
     expect(stats.json().buckets).toHaveLength(7);
