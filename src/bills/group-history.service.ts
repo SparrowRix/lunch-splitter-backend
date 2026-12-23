@@ -98,6 +98,8 @@ export interface GroupStats {
   buckets: { label: string; from: Date; amount: number }[];
   topDishes: { name: string; count: number }[];
   topPayers: { name: string; isMe: boolean; times: number; amount: number }[];
+  /** Кто чаще вносит чеки в Mini App (bills.created_by_user_id). */
+  topCreators: { name: string; isMe: boolean; count: number }[];
 }
 
 /** Ташкент живёт по UTC+5 без перехода на летнее время. */
@@ -278,7 +280,7 @@ export class GroupHistoryService {
       }),
       this.prisma.bill.findMany({
         where: { groupId, createdAt },
-        select: { payerId: true, totalAmount: true, payer: { select: { fullName: true } } },
+        select: { payerId: true, createdByUserId: true, totalAmount: true, payer: { select: { fullName: true } } },
       }),
       this.prisma.billItemShare.findMany({
         // «Umumiy» (чай, хлеб на всех) — не выбор человека, в любимые блюда не идёт.
@@ -316,7 +318,27 @@ export class GroupHistoryService {
       payers.set(bill.payerId, entry);
     }
 
+    // Кто вносит чеки: у старых чеков автора может не быть — их пропускаем.
+    const created = new Map<string, number>();
+    for (const bill of bills) {
+      if (bill.createdByUserId) created.set(bill.createdByUserId, (created.get(bill.createdByUserId) ?? 0) + 1);
+    }
+    const creatorNames = new Map(
+      (
+        await this.prisma.user.findMany({
+          where: { id: { in: [...created.keys()] } },
+          select: { id: true, fullName: true },
+        })
+      ).map((u) => [u.id, u.fullName]),
+    );
+    const topCreators = [...created.entries()]
+      .filter(([id]) => creatorNames.has(id))
+      .map(([id, count]) => ({ name: creatorNames.get(id)!, isMe: id === userId, count }))
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
+      .slice(0, TOP);
+
     return {
+      topCreators,
       period,
       from,
       to: now,

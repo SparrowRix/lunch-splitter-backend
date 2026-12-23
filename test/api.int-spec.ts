@@ -790,6 +790,7 @@ describe('HTTP API Mini App (PostgreSQL + фейковый Bot API)', () => {
       // Чай — «Umumiy», в любимые блюда не считается.
       topDishes: [{ name: 'Хаш', count: 1 }],
       topPayers: [{ name: 'Ali Valiyev', isMe: true, times: 1, amount: 113_850 }],
+      topCreators: [{ name: 'Ali Valiyev', isMe: true, count: 1 }],
     });
     expect(stats.json().buckets).toHaveLength(7);
     expect(stats.json().buckets[6].amount).toBe(56_350);
