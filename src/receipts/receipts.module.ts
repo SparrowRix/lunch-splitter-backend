@@ -2,7 +2,9 @@ import Anthropic from '@anthropic-ai/sdk';
 import { Logger, Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ANTHROPIC_CLIENT, ClaudeReceiptReader } from './claude-receipt-reader';
+import { FallbackReceiptReader } from './fallback-receipt-reader';
 import { GeminiReceiptReader } from './gemini-receipt-reader';
+import { DEFAULT_GROQ_MODEL, GroqReceiptReader } from './groq-receipt-reader';
 import { ReceiptImageStore } from './receipt-image.store';
 import { RECEIPT_READER, ReceiptReader } from './receipt-reader';
 import { ReceiptRecognitionService } from './receipt-recognition.service';
@@ -32,9 +34,10 @@ import { RecognitionRateLimiter } from './recognition-rate-limiter';
 export class ReceiptsModule {}
 
 /**
- * Кто читает чеки. RECEIPT_PROVIDER=anthropic|gemini выбирает явно; пусто —
- * Claude, если есть его ключ, иначе Gemini. Без ключей распознавание выключено:
- * кнопка в Mini App скрыта, остальное работает.
+ * Кто читает чеки. RECEIPT_PROVIDER=anthropic|gemini|groq выбирает явно; пусто —
+ * Claude, если есть его ключ, иначе Gemini, иначе Groq. С GROQ_API_KEY Groq ещё и
+ * запасной у выбранного. Без ключей распознавание выключено: кнопка в Mini App
+ * скрыта, остальное работает.
  */
 export function chooseReader(config: ConfigService, claude: Anthropic | null): ReceiptReader | null {
   const provider = (config.get<string>('RECEIPT_PROVIDER') ?? '').trim().toLowerCase();
@@ -53,10 +56,16 @@ export function chooseReader(config: ConfigService, claude: Anthropic | null): R
     ? new GeminiReceiptReader(geminiKey, geminiModels, { thinkingLevel: config.get<string>('GEMINI_THINKING_LEVEL') })
     : null;
 
+  const groqKey = config.get<string>('GROQ_API_KEY');
+  const groqReader = groqKey ? new GroqReceiptReader(groqKey, config.get<string>('GROQ_MODEL') || DEFAULT_GROQ_MODEL) : null;
+
   let reader: ReceiptReader | null;
   if (provider === 'anthropic' || provider === 'claude') reader = claudeReader;
   else if (provider === 'gemini') reader = geminiReader;
-  else reader = claudeReader ?? geminiReader;
+  else if (provider === 'groq') reader = groqReader;
+  else reader = claudeReader ?? geminiReader ?? groqReader;
+  // Groq — запасной у другого провайдера: когда тот перегружен или кончился лимит.
+  if (reader && groqReader && reader !== groqReader) reader = new FallbackReceiptReader([reader, groqReader]);
 
   const logger = new Logger('ReceiptsModule');
   if (reader) logger.log(`Чеки читает ${reader.label}`);

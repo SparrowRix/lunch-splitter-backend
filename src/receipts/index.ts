@@ -1,5 +1,7 @@
 export * from './claude-receipt-reader';
 export * from './gemini-receipt-reader';
+export * from './groq-receipt-reader';
+export * from './fallback-receipt-reader';
 export * from './receipt-normalizer';
 export * from './receipt-reader';
 export * from './receipt-recognition.service';

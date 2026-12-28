@@ -206,6 +206,13 @@ pnpm demo:render x.png   # как выглядит таблица чека
   основная молчит `HEDGE_AFTER_MS` (6 с) или ответила 5xx и ушла на повтор — сразу
   параллельно спрашиваем запасную, берём первый ответ, второй запрос отменяем
   (AbortController). Когда обе перегружены, ошибка приходит за ~10 с, а не за ~14.
+- **Groq — запасной провайдер** (`GroqReceiptReader`, OpenAI-совместимый REST без SDK,
+  `GROQ_API_KEY`, модель `GROQ_MODEL` = `qwen/qwen3.8-27b`: vision, `json_schema` strict,
+  `reasoning_effort: 'none'`; бесплатно ~100 запросов в сутки). С ключом `chooseReader`
+  оборачивает выбранного в `FallbackReceiptReader([основной, Groq])`: Groq спрашивается,
+  только если основной вернул `reason = unavailable` (перегружен, лимит, сеть, ключ);
+  нечитаемое фото или отказ модели — сразу ответ. `RECEIPT_PROVIDER=groq` — только Groq.
+  Вживую с ключом пока не проверен.
 - Claude для чеков: модель `claude-opus-5-5` (`RECEIPT_MODEL`), vision + structured
   outputs (`output_config.format` json_schema), `effort: 'medium'`, серверный
   fallback при отказе (`betas: ['server-side-fallback-2026-07-01']`, `fallbacks: 'default'`).

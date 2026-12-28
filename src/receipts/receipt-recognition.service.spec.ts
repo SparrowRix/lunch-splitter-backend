@@ -310,4 +310,14 @@ describe('chooseReader', () => {
     // Выбран Gemini, а ключа нет — выключено, а не молча Claude.
     expect(pick({ RECEIPT_PROVIDER: 'gemini' }, claude)).toBeNull();
   });
+
+  it('GROQ_API_KEY — Groq запасной у выбранного или единственный', () => {
+    expect(pick({ GEMINI_API_KEY: 'g', GROQ_API_KEY: 'q' }, null)).toBe(
+      'Gemini gemini-3.5-flash-lite → gemini-3.5-flash → Groq qwen/qwen3.8-27b',
+    );
+    expect(pick({ GROQ_API_KEY: 'q' }, claude)).toBe('Claude claude-opus-5-5 → Groq qwen/qwen3.8-27b');
+    expect(pick({ GROQ_API_KEY: 'q', GROQ_MODEL: 'other' }, null)).toBe('Groq other');
+    expect(pick({ RECEIPT_PROVIDER: 'groq', GROQ_API_KEY: 'q', GEMINI_API_KEY: 'g' }, null)).toBe('Groq qwen/qwen3.8-27b');
+    expect(pick({ RECEIPT_PROVIDER: 'groq', GEMINI_API_KEY: 'g' }, null)).toBeNull();
+  });
 });
