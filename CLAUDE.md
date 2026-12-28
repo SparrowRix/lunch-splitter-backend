@@ -203,8 +203,9 @@ pnpm demo:render x.png   # как выглядит таблица чека
   `thinkingConfig.thinkingLevel` = `GEMINI_THINKING_LEVEL` (по умолчанию `low`): без него
   Gemini 3 «размышляет» ~6 из 8 секунд, с `low` — ~2 с при том же результате.
   Бесплатный тариф иногда держит запрос в очереди (тот же чек — 2 с или 45 с): если
-  основная молчит `HEDGE_AFTER_MS` (6 с), параллельно спрашиваем запасную, берём первый
-  ответ, второй запрос отменяем (AbortController).
+  основная молчит `HEDGE_AFTER_MS` (6 с) или ответила 5xx и ушла на повтор — сразу
+  параллельно спрашиваем запасную, берём первый ответ, второй запрос отменяем
+  (AbortController). Когда обе перегружены, ошибка приходит за ~10 с, а не за ~14.
 - Claude для чеков: модель `claude-opus-5-5` (`RECEIPT_MODEL`), vision + structured
   outputs (`output_config.format` json_schema), `effort: 'medium'`, серверный
   fallback при отказе (`betas: ['server-side-fallback-2026-07-01']`, `fallbacks: 'default'`).

@@ -250,6 +250,24 @@ describe('GeminiReceiptReader', () => {
       expect(primarySignal?.aborted).toBe(true);
     });
 
+    it('основная ответила 503 — запасная запускается сразу, не дожидаясь таймера', async () => {
+      const hedging = new GeminiReceiptReader('test-key', ['flash', 'flash-lite'], {
+        hedgeAfterMs: 10_000,
+        fetchFn: fetchFn as unknown as typeof fetch,
+      });
+      fetchFn.mockImplementation((url: string) =>
+        Promise.resolve(modelOf([url]) === 'flash-lite' ? answer() : apiError(503, 'UNAVAILABLE')),
+      );
+      const started = Date.now();
+      expect(await hedging.read(image, 'image/jpeg')).toBe(RECEIPT_JSON);
+      // Без сигнала ждали бы повтор основной (1 с) или таймер (10 с).
+      expect(Date.now() - started).toBeLessThan(500);
+      expect(fetchFn.mock.calls.map(modelOf)).toEqual(['flash', 'flash-lite']);
+      // Повтор основной после паузы видит отмену и в сеть не идёт.
+      await new Promise((resolve) => setTimeout(resolve, 1100));
+      expect(fetchFn.mock.calls.map(modelOf)).toEqual(['flash', 'flash-lite']);
+    });
+
     it('основная ответила быстро — запасную не трогает', async () => {
       const hedging = new GeminiReceiptReader('test-key', ['flash', 'flash-lite'], {
         hedgeAfterMs: 50,

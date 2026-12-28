@@ -75,7 +75,8 @@ interface ModelFailure {
  *
  * models — основная модель и запасные. Следующая пробуется, когда у текущей
  * кончился лимит (429: у Flash на бесплатном тарифе ~20 запросов в сутки, у
- * Flash Lite ~500), модель снята (404) или перегружена (5xx после повторов).
+ * Flash Lite ~500), модель снята (404) или перегружена (5xx: запасная запускается сразу,
+ * пока основная повторяет запрос).
  */
 export class GeminiReceiptReader implements ReceiptReader {
   private readonly logger = new Logger(GeminiReceiptReader.name);
@@ -121,16 +122,22 @@ export class GeminiReceiptReader implements ReceiptReader {
     });
 
     // Бесплатный тариф иногда держит запрос в очереди десятки секунд (тот же чек
-    // читался то за 2 с, то за 45 с). Если модель долго молчит, параллельно
-    // отправляем чек следующей и берём ответ, пришедший первым; лишний запрос отменяем.
+    // читался то за 2 с, то за 45 с). Если модель долго молчит или ответила 5xx
+    // («перегружена») и ушла на повтор, параллельно отправляем чек следующей и берём
+    // ответ, пришедший первым; лишний запрос отменяем.
     const abort = new AbortController();
     const pending = new Map<number, Promise<Attempt>>();
     let next = 0;
+    let busy = signal();
+    // 5xx у последней запущенной модели — запасную спрашиваем, не дожидаясь таймера.
+    const onBusy = (index: number) => {
+      if (index === next - 1) busy.fire();
+    };
     const launch = (reason: string | null) => {
       const index = next++;
       const model = this.models[index];
       if (reason) this.logger.warn(`Gemini ${this.models[index - 1]} ${reason} — пробуем ${model}`);
-      pending.set(index, this.attempt(index, model, body, abort.signal));
+      pending.set(index, this.attempt(index, model, body, abort.signal, () => onBusy(index)));
     };
 
     launch(null);
@@ -138,10 +145,13 @@ export class GeminiReceiptReader implements ReceiptReader {
     try {
       while (pending.size > 0) {
         const hedge = next < this.models.length ? sleep(this.hedgeAfterMs) : null;
-        const outcome = await Promise.race(hedge ? [...pending.values(), hedge.done] : pending.values());
+        const waiters: Promise<Attempt | null | 'busy'>[] = [...pending.values()];
+        if (hedge) waiters.push(hedge.done, busy.fired);
+        const outcome = await Promise.race(waiters);
         hedge?.cancel();
-        if (outcome === null) {
-          launch(`не ответила за ${this.hedgeAfterMs / 1000} с`);
+        if (outcome === null || outcome === 'busy') {
+          busy = signal();
+          launch(outcome === 'busy' ? 'перегружена (5xx)' : `не ответила за ${this.hedgeAfterMs / 1000} с`);
           continue;
         }
         pending.delete(outcome.index);
@@ -158,10 +168,10 @@ export class GeminiReceiptReader implements ReceiptReader {
   }
 
   /** Один запрос к модели целиком: ответ — текст, ошибка — причина (без исключений). */
-  private async attempt(index: number, model: string, body: string, signal: AbortSignal): Promise<Attempt> {
+  private async attempt(index: number, model: string, body: string, signal: AbortSignal, onBusy: () => void): Promise<Attempt> {
     const started = Date.now();
     try {
-      const result = await this.post(model, body, signal);
+      const result = await this.post(model, body, signal, onBusy);
       if (!(result instanceof Response)) return { index, failure: result };
       return { index, text: this.parse(model, (await result.json()) as GeminiResponse, started) };
     } catch (error) {
@@ -197,8 +207,11 @@ export class GeminiReceiptReader implements ReceiptReader {
     return text;
   }
 
-  /** POST с повтором при 5xx и сетевых ошибках. Ответ 200 — Response, иначе — причина. */
-  private async post(model: string, body: string, cancel: AbortSignal): Promise<Response | ModelFailure> {
+  /**
+   * POST с повтором при 5xx и сетевых ошибках. Ответ 200 — Response, иначе — причина.
+   * onBusy — перед повтором после 5xx: можно сразу спросить запасную модель.
+   */
+  private async post(model: string, body: string, cancel: AbortSignal, onBusy: () => void): Promise<Response | ModelFailure> {
     const url = `${API_BASE}/${encodeURIComponent(model)}:generateContent`;
     for (let attempt = 1; ; attempt++) {
       let response: Response;
@@ -219,7 +232,10 @@ export class GeminiReceiptReader implements ReceiptReader {
       }
       if (response.ok) return response;
       if (response.status >= 500 && attempt < ATTEMPTS) {
+        onBusy();
         await delay(attempt * 1000);
+        // Пока ждали, запасная модель уже ответила — повтор не нужен.
+        if (cancel.aborted) return { error: READER_ERRORS.down(), tryNext: false };
         continue;
       }
       return this.toFailure(model, response);
@@ -262,6 +278,15 @@ export class GeminiReceiptReader implements ReceiptReader {
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Одноразовый сигнал: fired выполняется после первого fire(). */
+function signal(): { fired: Promise<'busy'>; fire: () => void } {
+  let fire: () => void = () => undefined;
+  const fired = new Promise<'busy'>((resolve) => {
+    fire = () => resolve('busy');
+  });
+  return { fired, fire };
 }
 
 /** Таймер, который можно отменить: не держит процесс и не срабатывает впустую. */
