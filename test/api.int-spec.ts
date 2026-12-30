@@ -763,9 +763,11 @@ describe('HTTP API Mini App (PostgreSQL + фейковый Bot API)', () => {
       items: [
         { name: 'Хаш', quantity: 1, totalPrice: 45_000, shared: false, eaters: ['Ali Valiyev'] },
         { name: 'Лагман', quantity: 1, totalPrice: 42_000, shared: false, eaters: ['Bek'] },
-        { name: 'Чай', quantity: 1, totalPrice: 12_000, shared: true, eaters: ['Ali Valiyev', 'Bek', 'Timur'] },
+        { name: 'Чай', quantity: 1, totalPrice: 12_000, shared: true, eaters: expect.any(Array) },
       ],
     });
+    // Порядок едоков в позиции база не обещает.
+    expect([...details.json().items[2].eaters].sort()).toEqual(['Ali Valiyev', 'Bek', 'Timur']);
     // Плательщик первым, дальше — кто ещё не вернул.
     type Row = { name: string; isPayer: boolean; isGuest: boolean; isMe: boolean; amountDue: number; status: string };
     expect(

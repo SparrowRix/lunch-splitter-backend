@@ -134,6 +134,8 @@ export class BillsService {
           receiptImageUrl: input.receiptImageUrl ?? null,
           createdByUserId: input.createdByUserId ?? null,
           clientRequestId: input.clientRequestId ?? null,
+          // В той же транзакции, что и чек: очередь отправки переживает падение приложения.
+          publishState: input.queuePublish ? 'QUEUED' : null,
         },
       });
       await this.writeContent(tx, bill.id, input, split, people, new Map());

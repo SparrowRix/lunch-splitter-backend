@@ -119,8 +119,54 @@ export class BillViewService {
     };
   }
 
-  async setSummaryMessageId(billId: string, messageId: number): Promise<void> {
-    await this.prisma.bill.update({ where: { id: billId }, data: { summaryMessageId: messageId } });
+  /** Таблица в группе. false — чек тем временем удалили. */
+  async setSummaryMessageId(billId: string, messageId: number): Promise<boolean> {
+    const { count } = await this.prisma.bill.updateMany({
+      where: { id: billId },
+      data: { summaryMessageId: messageId, publishState: null, publishError: null },
+    });
+    return count > 0;
+  }
+
+  /** Состояние отправки; удалённый чек молча пропускается. */
+  async setPublishState(billId: string, state: 'QUEUED' | 'SENDING' | 'FAILED' | 'UNKNOWN', error: string | null): Promise<void> {
+    await this.prisma.bill.updateMany({
+      where: { id: billId, summaryMessageId: null },
+      data: { publishState: state, publishError: error?.slice(0, 300) ?? null },
+    });
+  }
+
+  /** Сообщение с таблицей удалили в группе: чек снова ждёт отправки. */
+  async forgetSummaryMessage(billId: string, messageId: number): Promise<void> {
+    await this.prisma.bill.updateMany({
+      where: { id: billId, summaryMessageId: messageId },
+      data: { summaryMessageId: null, publishState: 'QUEUED', publishError: null },
+    });
+  }
+
+  /**
+   * После запуска: оборванные посреди отправки (SENDING) становятся UNKNOWN, слишком
+   * старые из очереди — FAILED; остальные из очереди пора отправить.
+   */
+  async recoverPublishing(createdAfter: Date): Promise<{ queued: string[]; interrupted: string[] }> {
+    const pending = await this.prisma.bill.findMany({
+      where: { summaryMessageId: null, publishState: { in: ['QUEUED', 'SENDING'] } },
+      select: { id: true, publishState: true, createdAt: true, editedAt: true },
+      orderBy: { createdAt: 'asc' },
+    });
+    const queued: string[] = [];
+    const interrupted: string[] = [];
+    for (const bill of pending) {
+      if (bill.publishState === 'SENDING') {
+        interrupted.push(bill.id);
+        await this.setPublishState(bill.id, 'UNKNOWN', 'app stopped while sending');
+      } else if ((bill.editedAt ?? bill.createdAt) < createdAfter) {
+        await this.setPublishState(bill.id, 'FAILED', 'too old to send automatically');
+      } else {
+        queued.push(bill.id);
+      }
+    }
+    return { queued, interrupted };
   }
 }
 

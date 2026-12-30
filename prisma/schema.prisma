@@ -179,6 +179,10 @@ model Bill {
   createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   // Когда чек исправили в Mini App (null — не правили); в подписи в группе — «o‘zgartirildi».
   editedAt          DateTime? @map("edited_at") @db.Timestamptz(3)
+  // Отправка в группу: QUEUED | SENDING | FAILED | UNKNOWN; null — отправлен (или старый чек).
+  publishState      String?  @map("publish_state") @db.VarChar(10)
+  // Почему не отправился (код ошибки) — для журнала и разбора.
+  publishError      String?  @map("publish_error") @db.VarChar(300)
 
   group    Group         @relation(fields: [groupId], references: [id])
   payer    User          @relation("BillPayer", fields: [payerId], references: [id])

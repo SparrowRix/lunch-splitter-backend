@@ -33,6 +33,7 @@ describe('Telegram-бот (PostgreSQL + фейковый Bot API)', () => {
   let moduleRefGet: <T>(token: new (...args: never[]) => T) => T;
   const api = {
     sendPhoto: jest.fn(),
+    getMe: jest.fn(),
     editMessageCaption: jest.fn(),
     getChatAdministrators: jest.fn(),
     getChatMember: jest.fn(),

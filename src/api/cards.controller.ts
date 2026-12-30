@@ -64,7 +64,10 @@ export class CardsController {
   private async refreshBills(billIds: string[]): Promise<void> {
     for (const billId of billIds) {
       try {
-        await this.publisher.republish(billId);
+        // Чек без связи повторяется почти час — остальные его не ждут (повторы идут в фоне).
+        const updating = this.publisher.republish(billId, { onlyPublished: true });
+        updating.catch(() => undefined);
+        await Promise.race([updating, new Promise((resolve) => setTimeout(resolve, 15_000).unref())]);
       } catch (error) {
         this.logger.warn(`Чек ${billId} после удаления карты не обновлён в группе: ${String(error)}`);
       }

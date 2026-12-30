@@ -9,4 +9,5 @@ export * from './debts.service';
 export * from './domain';
 export * from './group-history.service';
 export * from './dto';
+export * from './publish-status';
 export * from './report/group-report.service';

@@ -5,6 +5,7 @@ import { PrismaService } from '../prisma';
 import { decryptCardNumber } from './card-vault';
 import { shareLabel } from './bill-view.service';
 import { billEditState } from './bills.service';
+import { canResend, publishStatus, PublishStatus } from './publish-status';
 
 export const RECENT_BILLS_DEFAULT = 20;
 export const RECENT_BILLS_MAX = 50;
@@ -55,6 +56,10 @@ export interface BillDetails {
   canEdit: boolean;
   /** Удалить — они же и только пока никто из должников не оплатил. */
   canDelete: boolean;
+  /** Дошла ли таблица до группы. */
+  publishStatus: PublishStatus;
+  /** «Qayta yuborish» — тому, кто создал чек, и плательщику, если таблицы в группе нет и бот сам уже не пробует. */
+  canResend: boolean;
   /** К чеку прикреплено фото (GET /api/bills/:id/receipt-image). */
   hasReceiptImage: boolean;
   /** shares — кто ел и с каким весом: по ним Mini App заполняет форму правки. */
@@ -209,6 +214,7 @@ export class GroupHistoryService {
       : null;
     const mine = bill.createdByUserId === userId || bill.payerId === userId;
     const state = billEditState(bill.payments, bill.payerId);
+    const publishing = publishStatus(bill);
     // Порядок: плательщик, потом должники — сначала кто ещё не вернул.
     const payments = [...bill.payments].sort(
       (a, b) =>
@@ -237,6 +243,8 @@ export class GroupHistoryService {
       isMeCreator: bill.createdByUserId === userId,
       canEdit: mine && !state.closed,
       canDelete: mine && !state.anyonePaid,
+      publishStatus: publishing,
+      canResend: mine && canResend(publishing),
       hasReceiptImage: bill.receiptImageUrl !== null,
       items: bill.items.map((item) => ({
         name: item.name,

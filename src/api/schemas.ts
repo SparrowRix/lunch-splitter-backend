@@ -68,6 +68,10 @@ export type SettleBody = z.infer<typeof settleSchema>;
 export const reportSchema = z.object({ month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).optional() });
 export type ReportBody = z.infer<typeof reportSchema>;
 
+/** force — чек мог дойти до группы, но человек проверил и просит отправить ещё раз. */
+export const resendSchema = z.object({ force: z.boolean().optional() });
+export type ResendBody = z.infer<typeof resendSchema>;
+
 /** threadId темы форума или null — слать чеки в сам чат. */
 export const setTopicSchema = z.object({ threadId: z.number().int().positive().nullable() });
 export type SetTopicBody = z.infer<typeof setTopicSchema>;

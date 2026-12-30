@@ -24,11 +24,13 @@ import {
   BILLS_FILTERS,
   BillsFilter,
   BillsService,
+  canResend,
   CARD_ORDER,
   DebtsService,
   GroupHistoryService,
   GroupReportService,
   MAX_CARDS_PER_USER,
+  publishStatus,
   RECENT_BILLS_DEFAULT,
   SplitResult,
   STATS_PERIODS,
@@ -39,7 +41,7 @@ import { GroupAccessService, GroupsService, isUuid } from '../groups';
 import { Lang, localizedError, resolveLang, texts } from '../i18n';
 import { PrismaService } from '../prisma';
 import { ReceiptImageStore, ReceiptRecognitionService } from '../receipts';
-import { BillPublisherService } from '../telegram';
+import { BillPublisherService, describeSendError, PublishFailedError } from '../telegram';
 import {
   BillCalculationBody,
   billCalculationSchema,
@@ -47,6 +49,8 @@ import {
   createBillSchema,
   ReportBody,
   reportSchema,
+  ResendBody,
+  resendSchema,
   SetLanguageBody,
   setLanguageSchema,
   SetPaymentStatusBody,
@@ -249,13 +253,21 @@ export class ApiController {
     const { billId, split, duplicate } = await this.bills.createBill({
       ...body,
       groupId: group.id,
+      queuePublish: true,
       createdByUserId: auth.userId,
       receiptImageUrl: await this.receiptImage(auth, body),
     });
     if (duplicate) {
       // Повтор того же запроса: чек уже есть, второй раз в группу не отправляем.
-      const { summaryMessageId } = await this.prisma.bill.findUniqueOrThrow({ where: { id: billId } });
-      return { billId, totalAmount: split.totalAmount, published: summaryMessageId !== null, duplicate: true };
+      const status = publishStatus(await this.prisma.bill.findUniqueOrThrow({ where: { id: billId } }));
+      return {
+        billId,
+        totalAmount: split.totalAmount,
+        published: status === 'SENT',
+        ...(status === 'PENDING' ? { publishPending: true } : {}),
+        ...(canResend(status) ? { publishStatus: status } : {}),
+        duplicate: true,
+      };
     }
     return { billId, totalAmount: split.totalAmount, ...(await this.publishOutcome(billId, this.publisher.publish(billId))) };
   }
@@ -283,6 +295,30 @@ export class ApiController {
     return { billId, totalAmount: split.totalAmount, ...(await this.publishOutcome(billId, this.publisher.republish(billId))) };
   }
 
+  /**
+   * «Qayta yuborish»: таблица не дошла до группы — отправить ещё раз. Можно тому, кто
+   * создал чек, и плательщику. Если чек мог дойти (UNKNOWN), нужен force: Mini App
+   * сначала просит проверить группу.
+   */
+  @Post('bills/:billId/publish')
+  @HttpCode(200)
+  async resend(
+    @CurrentUser() auth: AuthUser,
+    @Param('billId', ParseUUIDPipe) billId: string,
+    @Body(new ZodPipe(resendSchema)) body: ResendBody,
+  ) {
+    await this.access.assertMember(await this.history.billGroupId(billId), auth);
+    const bill = await this.prisma.bill.findUnique({ where: { id: billId } });
+    if (!bill) throw new NotFoundException(localizedError('BILL_NOT_FOUND'));
+    if (bill.createdByUserId !== auth.userId && bill.payerId !== auth.userId) {
+      throw new ForbiddenException(localizedError('BILL_RESEND_FORBIDDEN'));
+    }
+    const status = publishStatus(bill);
+    if (status === 'SENT') return { published: true };
+    if (status === 'UNKNOWN' && !body.force) throw new ConflictException(localizedError('BILL_MAYBE_SENT'));
+    return this.publishOutcome(billId, this.publisher.publish(billId));
+  }
+
   /** Удалить чек вместе с долгами; таблица из группы убирается. */
   @Delete('bills/:billId')
   async remove(@CurrentUser() auth: AuthUser, @Param('billId', ParseUUIDPipe) billId: string) {
@@ -302,14 +338,20 @@ export class ApiController {
     return (await this.images.claim(auth.userId, body.receiptImageId)) ?? undefined;
   }
 
-  /** Долго ждать Telegram в Mini App не заставляем: отправка продолжится в фоне. */
+  /**
+   * Долго ждать Telegram в Mini App не заставляем: отправка (и повторы) продолжатся в
+   * фоне. publishStatus есть, когда отправить можно только вручную, — Mini App покажет
+   * «Qayta yuborish». Ошибки пишет в журнал сам BillPublisherService.
+   */
   private async publishOutcome(billId: string, sending: Promise<unknown>) {
     const publishing = sending.then(
       () => ({ published: true as const }),
       (error: unknown) => {
-        this.logger.warn(`Чек ${billId} сохранён, но не отправлен в группу: ${String(error)}`);
-        void this.notifier.notify('publish', `Чек сохранён, но не отправлен в группу:\n${errorMessage(error)}`);
-        return { published: false as const, publishError: errorMessage(error) };
+        if (error instanceof PublishFailedError) {
+          return { published: false as const, publishError: error.message, publishStatus: error.maybeSent ? 'UNKNOWN' : 'FAILED' };
+        }
+        this.logger.warn(`Чек ${billId}: таблица в группе не отправлена или не обновлена: ${describeSendError(error)}`);
+        return { published: false as const, publishError: describeSendError(error) };
       },
     );
     return Promise.race([publishing, delay(PUBLISH_WAIT_MS).then(() => ({ published: false as const, publishPending: true }))]);
@@ -451,8 +493,4 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms).unref());
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

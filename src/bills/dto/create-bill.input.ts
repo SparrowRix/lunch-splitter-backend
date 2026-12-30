@@ -46,6 +46,8 @@ export interface CreateBillInput {
   createdByUserId?: string;
   /** Ключ идемпотентности (uuid) от клиента: повтор запроса вернёт уже созданный чек. */
   clientRequestId?: string;
+  /** Чек сразу уйдёт в группу: если приложение упадёт раньше, он дошлётся при запуске. */
+  queuePublish?: boolean;
   payer: PayerInput;
   /**
    * Карта плательщика — не обязательна. null — чек без карты; не передана — берётся
